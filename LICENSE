@@ -1,15 +1,62 @@
-ISC License
+Worldwide Personal Use Only License — Version 1.0
 
-Copyright (c) 2026 MaxxAlan and contributors
+Copyright (c) 2026 MaxxAlan and contributors. All rights reserved except
+as expressly granted below.
 
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
+1. SCOPE
+This license applies worldwide, in every country and territory, to original
+project materials in this release that the respective copyright holders
+have the authority to license (the "Software").
 
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+2. PERMITTED PERSONAL USE
+Subject to this license, each individual is granted a limited, non-exclusive,
+non-transferable, non-sublicensable, royalty-free worldwide permission to
+access, download, install, run, and make copies of the Software for their own
+private, non-commercial use, including private study and testing. Private
+modifications solely for that individual's own personal use are permitted.
+All copyright and license notices must be retained.
+
+3. RESTRICTIONS
+Without separate prior written permission from the relevant copyright
+holders, no permission is granted for commercial, business, organizational,
+institutional, or professional use; resale, rental, paid access, advertising,
+monetization, or use for commercial advantage; public redistribution,
+republication, public hosting of a copy, sublicensing, or distribution of
+modified versions. Playing as an individual for personal recreation on an
+authorized project-hosted site, including multiplayer play, is permitted.
+The rights holders retain the right to publish, host, distribute, and license
+their own materials. No trademark, branding, or endorsement rights are granted.
+
+4. THIRD-PARTY MATERIALS AND EARLIER RELEASES
+Third-party materials and dependencies are governed by their own licenses;
+nothing here restricts rights independently granted under those licenses.
+This license does not retroactively revoke permissions validly granted
+under an earlier license. Statutory rights and mandatory exceptions remain
+unaffected.
+
+5. AS IS; NO WARRANTY
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE IS PROVIDED
+"AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY KIND, EXPRESS, IMPLIED,
+OR STATUTORY, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE,
+NONINFRINGEMENT, ACCURACY, AVAILABILITY, SECURITY, OR RELIABILITY.
+THE COPYRIGHT HOLDERS HAVE NO OBLIGATION TO PROVIDE SUPPORT, UPDATES, OR
+MAINTENANCE. USE IS AT YOUR OWN RISK.
+
+6. LIMITATION OF LIABILITY
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, NO COPYRIGHT HOLDER OR
+CONTRIBUTOR SHALL BE LIABLE FOR CLAIMS, DAMAGES, OR OTHER LIABILITY ARISING
+FROM OR RELATING TO THE SOFTWARE OR ITS USE, WHETHER IN CONTRACT, TORT,
+OR OTHERWISE, INCLUDING DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+CONSEQUENTIAL DAMAGES, LOSS OF DATA, OR LOSS OF PROFITS.
+Nothing excludes liability or rights that cannot lawfully be excluded.
+
+7. TERMINATION AND SEVERABILITY
+Permissions under this license terminate upon breach of its conditions.
+Upon termination, cease using and delete copies of the covered Software,
+except to the extent another valid license or applicable law permits their
+retention or use. If a provision is unenforceable in a jurisdiction, the
+remaining provisions continue to apply to the maximum extent permitted by
+law. The worldwide territorial scope does not override mandatory local law.
+
+For additional permissions, contact the project maintainer through
+https://github.com/MaxxAlan/BlockBlast-mutiple-online.

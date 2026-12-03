@@ -8,12 +8,13 @@
   },
   "keywords": [],
   "author": "MaxxAlan and contributors",
-  "license": "ISC",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "dependencies": {
     "better-sqlite3": "^12.8.0",
     "cors": "^2.8.6",
     "express": "^5.2.1",
     "socket.io": "^4.8.3"
-  }
+  },
+  "private": true
 }
