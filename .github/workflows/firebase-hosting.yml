@@ -2,6 +2,9 @@ name: Firebase Hosting release
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
+    paths: ['.github/firebase-release-request.txt']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +36,7 @@ jobs:
           path: client/dist
   deploy:
     needs: verify
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ubuntu-latest
     environment: firebase-production
     steps:
@@ -42,12 +45,17 @@ jobs:
         with:
           name: blockblast-dist
           path: client/dist
-      - name: Check backend configuration
+      - name: Check Firebase deployment prerequisites
         env:
           BACKEND: ${{ vars.BLOCKBLAST_BACKEND_URL }}
           PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          FIREBASE_CREDENTIAL: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
-          test -n "$PROJECT_ID"
+          missing=0
+          if [ -z "$PROJECT_ID" ]; then echo 'Missing FIREBASE_PROJECT_ID'; missing=1; fi
+          if [ -z "$FIREBASE_CREDENTIAL" ]; then echo 'Missing FIREBASE_SERVICE_ACCOUNT secret'; missing=1; fi
+          if [ -z "$BACKEND" ]; then echo 'Missing BLOCKBLAST_BACKEND_URL'; missing=1; fi
+          test "$missing" -eq 0
           case "$BACKEND" in https://*) ;; *) echo "Missing HTTPS backend URL"; exit 1;; esac
           curl --fail --silent --show-error --max-time 30 "$BACKEND/api/leaderboard" | python3 -c "import json,sys; x=json.load(sys.stdin); assert all(isinstance(x.get(k),list) for k in ['solo','coop','versus'])"
       - uses: FirebaseExtended/action-hosting-deploy@v0

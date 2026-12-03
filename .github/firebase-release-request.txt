@@ -1,0 +1,1 @@
+2026-12-03: Maintainer requested live Firebase Hosting release of merged mobile multiplayer upgrade. Deploy only after verification and configured backend checks.
