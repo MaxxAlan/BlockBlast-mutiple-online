@@ -126,7 +126,8 @@ function App() {
     if (socket.connected) handleConnect();
     
     socket.on('connect', handleConnect);
-    socket.on('disconnect', () => setIsConnecting(true));
+    const handleDisconnect = () => setIsConnecting(true);
+    socket.on('disconnect', handleDisconnect);
 
     socket.on('room_created', (data) => {
       // Handle both {roomId, mode} object and plain string (legacy server)
@@ -169,7 +170,7 @@ function App() {
       socket.off('game_start');
       socket.off('error');
       socket.off('connect', handleConnect);
-      socket.off('disconnect');
+      socket.off('disconnect', handleDisconnect);
     };
   }, []);
 

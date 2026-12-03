@@ -23,3 +23,6 @@ Start backend from server directory with npm start (or configure persistent Node
 
 ## GitHub Actions release
 After verification and merge to main, configure repository variables `FIREBASE_PROJECT_ID` and `BLOCKBLAST_BACKEND_URL` (HTTPS backend origin), and a least-privilege Hosting deployment service account in the `FIREBASE_SERVICE_ACCOUNT` secret (never in source). Configure the firebase-production environment and run Firebase Hosting release manually on main. The workflow blocks deployment unless build, Co-op unit tests, and the backend leaderboard health check pass. It collects third-party notices into the deployed build. Review missing upstream notice files before release. Browser emulation and physical-device acceptance are still separate gates.
+
+## Verification follow-up
+The previous PR head `1c6f1c2` passed GitHub Actions run 47043194381 (dependency install, Co-op unit tests, Vite build, license collection, artifact upload). Deploy was skipped by design. The subsequent patch adjusts mobile viewport sizing, tray dimensions, recovery listeners, Versus input validation and limits profile API fields. Removed Vercel analytics initialization and new IP collection. This does not remove historical IP data from existing SQLite files. Full browser/physical-device and deployed acceptance remain pending.

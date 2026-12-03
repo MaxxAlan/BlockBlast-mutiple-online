@@ -32,7 +32,7 @@ app.use(express.static(path.join(__dirname, '../public-path')));
 app.get('/api/user/:uid', (req, res) => {
   try {
     const user = getUser(req.params.uid);
-    res.json(user || { solo_high_score: 0, coop_high_score: 0, versus_wins: 0 });
+    res.json({ solo_high_score: user?.solo_high_score || 0, coop_high_score: user?.coop_high_score || 0, versus_wins: user?.versus_wins || 0 });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -86,8 +86,8 @@ io.on('connection', (socket) => {
 
   socket.on('init_user', ({ uid, nickname }) => {
     try {
-      const ip = socket.handshake.headers['x-forwarded-for']?.split(',')[0] || socket.handshake.address || 'unknown';
-      upsertUser(uid, ip, nickname);
+      if (typeof uid !== 'string' || uid.length > 100 || typeof nickname !== 'string' || nickname.length > 15) return;
+      upsertUser(uid, 'not collected', nickname);
     } catch (e) {
       console.error('Error init_user:', e);
     }
@@ -107,6 +107,7 @@ io.on('connection', (socket) => {
 
   socket.on('create_room', (data) => {
     const mode = data?.mode || data || 'versus';
+    if (!['coop','versus'].includes(mode)) return socket.emit('error', 'Chế độ không hợp lệ');
     const creatorName = data?.creatorName || '';
     let roomId;
     do { roomId = Math.random().toString(36).slice(2, 6).toUpperCase(); } while (roomId.length !== 4 || rooms[roomId] || getRoom(roomId));
@@ -176,6 +177,7 @@ io.on('connection', (socket) => {
     socket.join(roomId);
     socket.emit('room_joined', { roomId, mode: rooms[roomId].mode, creatorName: rooms[roomId].creatorName });
 
+    const alreadyStarted = rooms[roomId].started;
     if (Object.keys(rooms[roomId].players).length >= 2) rooms[roomId].started = true;
     // Notify others in room
     socket.to(roomId).emit('opponent_joined', socket.id);
@@ -184,7 +186,7 @@ io.on('connection', (socket) => {
     if (rooms[roomId].mode === 'versus' && Object.keys(rooms[roomId].players).length === 2) {
       io.to(roomId).emit('game_start', { roomId, mode: rooms[roomId].mode });
     } else if (rooms[roomId].mode === 'coop') {
-      if (playersInRoom.length === 1) {
+      if (playersInRoom.length === 1 && !alreadyStarted) {
         // First joiner (2nd player overall): start game for everyone
         io.to(roomId).emit('game_start', { roomId, mode: 'coop' });
       } else {
@@ -197,8 +199,9 @@ io.on('connection', (socket) => {
   });
 
   socket.on('update_state', (data) => {
-    const { roomId, score, board } = data;
-    if (rooms[roomId] && rooms[roomId].players[socket.id]) {
+    const { roomId, score, board } = data || {};
+    if (!Number.isSafeInteger(score) || score < 0 || !Array.isArray(board) || board.length !== 8 || board.some(row => !Array.isArray(row) || row.length !== 8 || row.some(cell => !Number.isInteger(cell) || cell < 0 || cell > 18))) return;
+    if (rooms[roomId]?.mode === 'versus' && rooms[roomId].players[socket.id]) {
       rooms[roomId].players[socket.id] = { score, board };
       // Broadcast to opponent
       socket.to(roomId).emit('opponent_update', { score, board });

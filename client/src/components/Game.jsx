@@ -175,6 +175,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
       socket.on('opponent_game_over', () => setOpponentGameOver(true));
       socket.on('versus_restarting_soon', () => setVersusRestarting(true));
       socket.on('versus_restart_now', () => {
+        animationRef.current = false;
         setBoard(createEmptyBoard());
         setScore(0);
         setShapes(getRandomShapes(3));
@@ -197,6 +198,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
         setGameOver(checkGameOver(data.board, data.shapes));
         setCoopRestarting(false);
         setSyncReady(true);
+        clearTimeout(remoteExpiry.current);
         setRemoteDrag(null);
       };
       socket.on('coop_init_state', applySnapshot);
@@ -207,7 +209,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
         clearTimeout(remoteExpiry.current);
         remoteExpiry.current = setTimeout(() => setRemoteDrag(null), 1200);
       });
-      socket.on('coop_drag_stream_end', () => setRemoteDrag(null));
+      socket.on('coop_drag_stream_end', () => { clearTimeout(remoteExpiry.current); setRemoteDrag(null); });
       socket.on('coop_restarting_soon', () => {
         setCoopRestarting(true);
       });
@@ -400,7 +402,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
   // ── Drag start ───────────────────────────────────────────
   const handleDragStart = useCallback((e, shape, index) => {
     if (gameOver || dragRef.current.active || animationRef.current || pendingRef.current || e.isPrimary === false || e.button !== 0) return;
-    if (isMultiplayer && !socket.connected) return;
+    if (isMultiplayer && (!socket.connected || versusRestarting)) return;
     if (isCoop && (!syncReady || coopRestarting)) return;
 
     // Prevent text selection and default browser drag if cancelable
@@ -416,7 +418,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
     e.currentTarget.setPointerCapture?.(e.pointerId);
     // Trigger React render (show floating block with correct matrix)
     setDragState({ active: true, matrix, index, colorId });
-  }, [gameOver, isMultiplayer, isCoop, syncReady, coopRestarting]);
+  }, [gameOver, isMultiplayer, isCoop, syncReady, coopRestarting, versusRestarting]);
 
   // Once floating block renders, update its position from dragRef if needed
   const setFloatingRef = useCallback((el) => {
