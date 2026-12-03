@@ -217,3 +217,6 @@ Sau khi Terminal 2 chạy xong, màn hình sẽ hiển thị đường dẫn tru
 2. **Để test chế độ Co-op / Mạng Lan:** Bạn có thể mở đồng thời 2 tab ẩn danh, hoặc lấy mã QR / dãy mã phòng để nhập thử chéo qua lại giữa các cửa sổ. Socket.IO sẽ đồng bộ Real-time ở chế độ Developer!
 
 *(Lưu ý: Nếu bạn muốn Build web thành 1 file tĩnh duy nhất để mang đi xuất bản thì chạy `npm run build` trong Terminal thư mục client, sau đó copy toàn bộ nội dung sinh ra trong ruột thư mục `client/dist/` dán đè vào thư mục gốc `public-path/`. Khi đó, bạn chỉ cần khởi động Backend bằng lệnh `npm start` là nó kiêm luôn cả phát hành giao diện cho bạn ngay ở cổng localhost:3001)*
+## License & Credits
+
+Original project code: [Worldwide Personal Use Only License v1.0](LICENSE). Personal, private, non-commercial use only, worldwide; provided AS IS without warranty to the maximum extent permitted by law. No public redistribution or third-party public hosting without written permission. This is a source-available project, not an open-source license. Third-party licenses and previously granted rights remain unaffected. Maintained by **MaxxAlan** and contributors. Inspired by Block Blast! by Hungry Studio; independent and unofficial. See [Credits](CREDITS.md) and [Third-party notices](THIRD_PARTY_NOTICES.md).

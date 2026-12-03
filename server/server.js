@@ -1,33 +1,38 @@
 import express from 'express';
+import { randomUUID } from 'node:crypto';
+import { applyCoopMove, snapshot } from './coop.js';
+import { createEmptyBoard } from '../client/src/utils/gameLogic.js';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import cors from 'cors';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { upsertUser, updateHighScore, addVersusWin, logGameOver, getLeaderboards, upsertRoom, getRoom, deleteOldRooms, deleteRoom } from './db.js';
+import { getUser, upsertUser, updateHighScore, addVersusWin, logGameOver, getLeaderboards, upsertRoom, getRoom, deleteOldRooms, deleteRoom } from './db.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-app.use(cors());
+const origins = (process.env.CLIENT_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
+const corsOptions = { origin: origins.length ? origins : true };
+app.use(cors(corsOptions));
 app.use(express.json());
 
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
   cors: {
-    origin: '*',
+    ...corsOptions,
     methods: ['GET', 'POST']
-  }
+  },
+  connectionStateRecovery: { maxDisconnectionDuration: 60000, skipMiddlewares: false }
 });
 
 app.use(express.static(path.join(__dirname, '../public-path')));
 
 app.get('/api/user/:uid', (req, res) => {
   try {
-    const { getUser } = require('./db.js');
     const user = getUser(req.params.uid);
-    res.json(user || { solo_high_score: 0, coop_high_score: 0, versus_wins: 0 });
+    res.json({ solo_high_score: user?.solo_high_score || 0, coop_high_score: user?.coop_high_score || 0, versus_wins: user?.versus_wins || 0 });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -74,15 +79,15 @@ const getRandomShapes = (count = 3) => {
   });
 };
 
-const rooms = {}; // Structure: { [roomId]: { mode, players: {} } }
+const rooms = Object.create(null); // Structure: { [roomId]: { mode, players: {} } }
 
 io.on('connection', (socket) => {
   console.log('A user connected:', socket.id);
 
   socket.on('init_user', ({ uid, nickname }) => {
     try {
-      const ip = socket.handshake.headers['x-forwarded-for']?.split(',')[0] || socket.handshake.address || 'unknown';
-      upsertUser(uid, ip, nickname);
+      if (typeof uid !== 'string' || uid.length > 100 || typeof nickname !== 'string' || nickname.length > 15) return;
+      upsertUser(uid, 'not collected', nickname);
     } catch (e) {
       console.error('Error init_user:', e);
     }
@@ -102,14 +107,17 @@ io.on('connection', (socket) => {
 
   socket.on('create_room', (data) => {
     const mode = data?.mode || data || 'versus';
+    if (!['coop','versus'].includes(mode)) return socket.emit('error', 'Chế độ không hợp lệ');
     const creatorName = data?.creatorName || '';
-    const roomId = Math.random().toString(36).substring(2, 6).toUpperCase();
+    let roomId;
+    do { roomId = Math.random().toString(36).slice(2, 6).toUpperCase(); } while (roomId.length !== 4 || rooms[roomId] || getRoom(roomId));
     const sharedShapes = mode === 'coop' ? getRandomShapes(3) : null;
     rooms[roomId] = {
       mode: mode,
       creatorName: creatorName,
       sharedScore: 0,
-      sharedBoard: null,
+      sharedBoard: createEmptyBoard(),
+      revision: randomUUID(),
       sharedShapes: sharedShapes,
       players: {
         [socket.id]: { score: 0, board: null, ready: false }
@@ -127,7 +135,7 @@ io.on('connection', (socket) => {
     // Auto delete room if no one else joins within 100s
     setTimeout(() => {
       const room = rooms[roomId];
-      if (room && Object.keys(room.players).length <= 1) {
+      if (room && !room.started && Object.keys(room.players).length <= 1) {
         delete rooms[roomId];
         deleteRoom(roomId);
         console.log(`Room ${roomId} automatically deleted after 100s of inactivity`);
@@ -136,6 +144,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('join_room', (roomId) => {
+    if (typeof roomId !== 'string' || !/^[A-Z0-9]{4}$/i.test(roomId)) return;
     roomId = roomId.toUpperCase();
     if (!rooms[roomId]) {
       // Try to load from database
@@ -144,7 +153,8 @@ io.on('connection', (socket) => {
         rooms[roomId] = {
           mode: dbRoom.mode,
           sharedScore: dbRoom.sharedScore || 0,
-          sharedBoard: dbRoom.sharedBoard,
+          sharedBoard: dbRoom.sharedBoard || createEmptyBoard(),
+          revision: randomUUID(),
           sharedShapes: dbRoom.sharedShapes,
           players: {}
         };
@@ -155,6 +165,7 @@ io.on('connection', (socket) => {
       }
     }
 
+    if (rooms[roomId].players[socket.id]) return;
     const playersInRoom = Object.keys(rooms[roomId].players);
     // Versus limited to 2, Co-op unlimited
     if (rooms[roomId].mode === 'versus' && playersInRoom.length >= 2) {
@@ -166,6 +177,8 @@ io.on('connection', (socket) => {
     socket.join(roomId);
     socket.emit('room_joined', { roomId, mode: rooms[roomId].mode, creatorName: rooms[roomId].creatorName });
 
+    const alreadyStarted = rooms[roomId].started;
+    if (Object.keys(rooms[roomId].players).length >= 2) rooms[roomId].started = true;
     // Notify others in room
     socket.to(roomId).emit('opponent_joined', socket.id);
     console.log(`${socket.id} joined room: ${roomId}`);
@@ -173,110 +186,87 @@ io.on('connection', (socket) => {
     if (rooms[roomId].mode === 'versus' && Object.keys(rooms[roomId].players).length === 2) {
       io.to(roomId).emit('game_start', { roomId, mode: rooms[roomId].mode });
     } else if (rooms[roomId].mode === 'coop') {
-      if (playersInRoom.length === 1) {
+      if (playersInRoom.length === 1 && !alreadyStarted) {
         // First joiner (2nd player overall): start game for everyone
         io.to(roomId).emit('game_start', { roomId, mode: 'coop' });
       } else {
         // 3rd, 4th players: just start game for themselves
         socket.emit('game_start', { roomId, mode: 'coop' });
         // Send current state
-        socket.emit('coop_init_state', {
-          board: rooms[roomId].sharedBoard,
-          score: rooms[roomId].sharedScore,
-          shapes: rooms[roomId].sharedShapes
-        });
+        socket.emit('coop_init_state', snapshot(roomId, rooms[roomId]));
       }
     }
   });
 
   socket.on('update_state', (data) => {
-    const { roomId, score, board } = data;
-    if (rooms[roomId] && rooms[roomId].players[socket.id]) {
+    const { roomId, score, board } = data || {};
+    if (!Number.isSafeInteger(score) || score < 0 || !Array.isArray(board) || board.length !== 8 || board.some(row => !Array.isArray(row) || row.length !== 8 || row.some(cell => !Number.isInteger(cell) || cell < 0 || cell > 18))) return;
+    if (rooms[roomId]?.mode === 'versus' && rooms[roomId].players[socket.id]) {
       rooms[roomId].players[socket.id] = { score, board };
       // Broadcast to opponent
       socket.to(roomId).emit('opponent_update', { score, board });
     }
   });
 
-  socket.on('coop_place_block', (data) => {
-    const { roomId, newBoard, newScore, newShapes } = data;
-    if (rooms[roomId]) {
-      rooms[roomId].sharedBoard = newBoard;
-      rooms[roomId].sharedScore = newScore;
-      
-      let shapesToSend = newShapes;
-      // If client says shapes are empty (or they need refill), server generates them
-      if (!shapesToSend || shapesToSend.length === 0) {
-        shapesToSend = getRandomShapes(3);
-      }
-      rooms[roomId].sharedShapes = shapesToSend;
-      
-      try {
-        upsertRoom(roomId, rooms[roomId].mode, newScore, newBoard, shapesToSend);
-      } catch (e) {
-        console.error('Error saving room on place_block:', e);
-      }
-
-      // Send back to ALL opponents
-      socket.to(roomId).emit('coop_board_update', { board: newBoard, score: newScore, shapes: shapesToSend });
-      // The sender also needs the new shapes if they were empty
-      if (!newShapes || newShapes.length === 0) {
-        socket.emit('coop_shapes_update', shapesToSend);
-      }
-    }
+  const member = roomId => typeof roomId === 'string' && rooms[roomId]?.players[socket.id] ? rooms[roomId] : null;
+  socket.on('coop_place_block', (data, ack) => {
+    const roomId = data?.roomId;
+    const room = member(roomId);
+    const reply = typeof ack === 'function' ? ack : () => {};
+    if (!room || room.mode !== 'coop' || room.restarting) return reply({ ok: false });
+    const next = applyCoopMove(room, data);
+    if (!next) { socket.emit('coop_init_state', snapshot(roomId, room)); return reply({ ok: false }); }
+    try { upsertRoom(roomId, room.mode, next.sharedScore, next.sharedBoard, next.sharedShapes); }
+    catch (err) { console.error('Co-op persistence failed:', err); return reply({ ok: false }); }
+    Object.assign(room, next, { revision: randomUUID() });
+    io.to(roomId).emit('coop_board_update', snapshot(roomId, room));
+    reply({ ok: true });
   });
 
-  socket.on('coop_sync_shapes', (data) => {
-    const { roomId, shapes } = data;
-    if (rooms[roomId]) {
-      rooms[roomId].sharedShapes = shapes;
-      try {
-        upsertRoom(roomId, rooms[roomId].mode, rooms[roomId].sharedScore, rooms[roomId].sharedBoard, shapes);
-      } catch (e) {
-        console.error('Error saving room on sync_shapes:', e);
-      }
-      socket.to(roomId).emit('coop_shapes_update', shapes);
-    }
+  socket.on('coop_drag_move', data => {
+    const room = member(data?.roomId);
+    if (!room || room.mode !== 'coop' || data.revision !== room.revision) return;
+    const shape = room.sharedShapes?.[data.shapeIndex];
+    if (!shape || !Array.isArray(data.matrix) || data.matrix.length > 8 || data.matrix.some(row => !Array.isArray(row) || row.length > 8)) return;
+    const row = data.previewRow, col = data.previewCol;
+    if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0 || row >= 8 || col >= 8) { socket.to(data.roomId).emit('coop_drag_stream_end'); return; }
+    socket.to(data.roomId).volatile.emit('coop_drag_stream', { roomId: data.roomId, revision: room.revision, matrix: data.matrix, colorId: shape.colorId, previewRow: row, previewCol: col });
   });
-
-  socket.on('coop_drag_move', (data) => {
-    socket.to(data.roomId).emit('coop_drag_stream', data);
+  socket.on('coop_drag_end', roomId => { if (member(roomId)?.mode === 'coop') socket.to(roomId).emit('coop_drag_stream_end'); });
+  socket.on('coop_request_init', roomId => { const room = member(roomId); if (room?.mode === 'coop') socket.emit('coop_init_state', snapshot(roomId, room)); });
+  socket.on('coop_request_restart', roomId => {
+    const room = member(roomId);
+    if (room?.mode !== 'coop' || room.restarting) return;
+    room.restarting = true;
+    io.to(roomId).emit('coop_restarting_soon');
+    setTimeout(() => {
+      if (rooms[roomId] !== room) return;
+      const next = { sharedBoard: createEmptyBoard(), sharedScore: 0, sharedShapes: getRandomShapes(3), revision: randomUUID() };
+      try { upsertRoom(roomId, room.mode, 0, next.sharedBoard, next.sharedShapes); Object.assign(room, next); }
+      catch (err) { console.error('Restart persistence failed:', err); }
+      room.restarting = false;
+      io.to(roomId).emit('coop_init_state', snapshot(roomId, room));
+    }, 3000);
   });
-
-  socket.on('coop_drag_end', (roomId) => {
-    socket.to(roomId).emit('coop_drag_stream_end');
+  socket.on('versus_request_restart', roomId => {
+    const room = member(roomId);
+    if (room?.mode !== 'versus' || room.restarting) return;
+    room.restarting = true;
+    io.to(roomId).emit('versus_restarting_soon');
+    setTimeout(() => { if (rooms[roomId] === room) { room.restarting = false; io.to(roomId).emit('versus_restart_now'); } }, 3000);
   });
-
-  socket.on('coop_request_init', (roomId) => {
-    if (rooms[roomId] && rooms[roomId].mode === 'coop') {
-      socket.emit('coop_init_state', {
-        board: rooms[roomId].sharedBoard,
-        score: rooms[roomId].sharedScore,
-        shapes: rooms[roomId].sharedShapes
-      });
-    }
-  });
-
-  socket.on('coop_request_restart', (roomId) => {
-    if (rooms[roomId] && rooms[roomId].mode === 'coop') {
-      io.to(roomId).emit('coop_restarting_soon');
-      setTimeout(() => {
-        const createEmptyBoard = () => Array(8).fill(null).map(() => Array(8).fill(0));
-        rooms[roomId].sharedBoard = createEmptyBoard();
-        rooms[roomId].sharedScore = 0;
-        rooms[roomId].sharedShapes = getRandomShapes(3);
-        
-        io.to(roomId).emit('coop_init_state', {
-          board: rooms[roomId].sharedBoard,
-          score: 0,
-          shapes: rooms[roomId].sharedShapes
-        });
-      }, 3000);
-    }
-  });
+  const leave = roomId => {
+    const room = member(roomId);
+    if (!room) return;
+    delete room.players[socket.id];
+    socket.leave(roomId);
+    io.to(roomId).emit('opponent_left', socket.id);
+    if (!Object.keys(room.players).length) delete rooms[roomId];
+  };
+  socket.on('leave_room', leave);
 
   socket.on('game_over', (roomId) => {
-    socket.to(roomId).emit('opponent_game_over', socket.id);
+    if (member(roomId)) socket.to(roomId).emit('opponent_game_over', socket.id);
   });
 
   socket.on('log_game_over', ({ uid, mode, score }) => {
@@ -290,20 +280,10 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
-    console.log('User disconnected:', socket.id);
-    for (const roomId in rooms) {
-      if (rooms[roomId].players[socket.id]) {
-        delete rooms[roomId].players[socket.id];
-        // Notify remaining people
-        socket.to(roomId).emit('opponent_left', socket.id);
-        
-        // Clean up empty room
-        if (Object.keys(rooms[roomId].players).length === 0) {
-          delete rooms[roomId];
-        }
-        break;
-      }
-    }
+    setTimeout(() => {
+      if (io.sockets.sockets.has(socket.id)) return;
+      for (const roomId of Object.keys(rooms)) leave(roomId);
+    }, 65000);
   });
 });
 

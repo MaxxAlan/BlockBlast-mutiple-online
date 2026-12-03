@@ -93,6 +93,8 @@ function App() {
   const [playMode, setPlayMode]   = useState('solo');
   const [errorMsg, setErrorMsg]   = useState('');
   const [roomCreator, setRoomCreator] = useState('');
+  const activeRoomRef = useRef('');
+  activeRoomRef.current = roomId;
   
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [isConnecting, setIsConnecting] = useState(!socket.connected);
@@ -105,11 +107,9 @@ function App() {
     const code   = params.get('room');
     if (code && code.length === 4) {
       setInputRoom(code.toUpperCase());
-      // small delay so socket connect is ready
-      const t = setTimeout(() => {
-        socket.emit('join_room', code.toUpperCase());
-      }, 600);
-      return () => clearTimeout(t);
+      const join = () => socket.emit('join_room', code.toUpperCase());
+      if (socket.connected) join(); else socket.once('connect', join);
+      return () => socket.off('connect', join);
     }
   }, []);
 
@@ -118,11 +118,16 @@ function App() {
     const handleConnect = () => {
       setIsConnecting(false);
       socket.emit('init_user', { uid: getUID(), nickname: getNickname() });
+      if (activeRoomRef.current && !socket.recovered) {
+        setErrorMsg('Phiên kết nối cũ đã hết hạn. Hãy vào lại phòng.');
+        setView('home'); setInputRoom(activeRoomRef.current); setRoomId('');
+      }
     };
     if (socket.connected) handleConnect();
     
     socket.on('connect', handleConnect);
-    socket.on('disconnect', () => setIsConnecting(true));
+    const handleDisconnect = () => setIsConnecting(true);
+    socket.on('disconnect', handleDisconnect);
 
     socket.on('room_created', (data) => {
       // Handle both {roomId, mode} object and plain string (legacy server)
@@ -165,7 +170,7 @@ function App() {
       socket.off('game_start');
       socket.off('error');
       socket.off('connect', handleConnect);
-      socket.off('disconnect');
+      socket.off('disconnect', handleDisconnect);
     };
   }, []);
 
@@ -183,6 +188,7 @@ function App() {
   const startPvE  = () => { setPlayMode('pve');  setView('game'); };
   const startTraining = () => { setPlayMode('training'); setView('game'); };
   const goHome    = () => {
+    if (roomId && socket.connected) socket.emit('leave_room', roomId);
     setView('home');
     setRoomId('');
     setInputRoom('');
@@ -198,9 +204,10 @@ function App() {
     socket.emit('init_user', { uid: getUID(), nickname: nicknameInput.trim() });
   };
 
-  const createRoom = (m) => socket.emit('create_room', { mode: m, creatorName: getNickname() || 'Người lạ' });
+  const createRoom = (m) => socket.connected ? socket.emit('create_room', { mode: m, creatorName: getNickname() || 'Người lạ' }) : setErrorMsg('Chưa kết nối máy chủ.');
 
   const joinRoom = useCallback(() => {
+    if (!socket.connected) { setErrorMsg('Chưa kết nối máy chủ.'); return; }
     if (inputRoom.trim() === '') return;
     socket.emit('join_room', inputRoom.trim().toUpperCase());
   }, [inputRoom]);
@@ -296,6 +303,8 @@ function App() {
           </div>
         </div>
       )}
+
+      {view === 'home' && <footer className="project-credits">© 2026 MaxxAlan &amp; contributors · Personal use only · AS IS · <a href="/credits.html" target="_blank" rel="noopener noreferrer">Credits &amp; Licenses</a></footer>}
 
       {/* ── WAITING ROOM ──────────────────────── */}
       {view === 'lobby_waiting' && (

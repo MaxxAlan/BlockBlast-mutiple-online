@@ -1214,3 +1214,47 @@ body.game-active {
   z-index: -1;
   filter: blur(8px);
 }
+.shape { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.floating-block, .preview-shape-cell { pointer-events: none; }
+@media (max-width: 767px) {
+  .app-container { min-height: 100dvh; padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  .app-header { padding-top: env(safe-area-inset-top); }
+  .shapes-tray--mobile { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .btn, .btn-back { min-height: 44px; }
+  input { font-size: 16px; }
+}
+
+.project-credits { text-align:center; font-size: .8rem; color: #aebdd1; padding: 1rem; }
+.project-credits a { color: #93c5fd; }
+
+/* Mobile verification follow-up: fit the complete grid and three tray slots. */
+@media (max-width: 767px) {
+  :root {
+    --cell-size-mobile: clamp(22px, calc((100vw - 78px - env(safe-area-inset-left) - env(safe-area-inset-right)) / 8), 40px);
+    --tray-cell: clamp(10px, calc((100vw - 116px - env(safe-area-inset-left) - env(safe-area-inset-right)) / 18), 22px);
+  }
+  .player-section, .board-and-shapes { max-width: 100%; min-width: 0; }
+  .game-area { gap: .5rem; }
+  .game-dynamic-header { margin-bottom: .5rem; }
+  .center-huge-score { font-size: clamp(2rem, 9vw, 3.5rem); margin-top: .25rem; }
+  .game-area--mobile .player-section.opponent .grid-container {
+    grid-template-columns: repeat(8, 12px);
+    grid-template-rows: repeat(8, 12px);
+    gap: 2px; padding: 4px; transform: none; margin-bottom: 0;
+  }
+  .shapes-tray--mobile { gap: 6px; padding-left: max(8px, env(safe-area-inset-left)); padding-right: max(8px, env(safe-area-inset-right)); align-items: center; }
+  .shapes-tray--mobile .shape { flex: 0 1 auto; min-width: 44px; min-height: 44px; padding: 3px; justify-content: center; align-items: center; }
+  .shapes-tray--mobile .shape-cell { width: var(--tray-cell); height: var(--tray-cell); }
+  .floating-block--mobile .floating-cell { width: var(--cell-size-mobile); height: var(--cell-size-mobile); }
+  .floating-block--mobile, .floating-block--mobile .shape-row { gap: var(--gap-mobile); }
+  body.game-active { position: static; height: auto; overflow-y: auto; touch-action: pan-y; overscroll-behavior: none; }
+  body.game-active.dragging { overflow: hidden; touch-action: none; }
+  .game-active-container { padding-bottom: calc(190px + env(safe-area-inset-bottom)); }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 550px) {
+  .game-active-container { padding-bottom: calc(130px + env(safe-area-inset-bottom)); }
+}
+@media (min-width: 768px) {
+  .floating-cell { width: var(--cell-size-laptop); height: var(--cell-size-laptop); }
+  .floating-block, .floating-block .shape-row { gap: var(--gap-laptop); }
+}
