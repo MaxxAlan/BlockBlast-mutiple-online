@@ -20,3 +20,6 @@ Start backend from server directory with npm start (or configure persistent Node
 - Reconnect within 60 seconds and verify state; expired session returns to lobby then rejoin. Test 150/300 ms RTT and intermittent offline.
 - Versus, Solo, PvE, Training, leaderboard, invite link, back/leave and refresh. Record screenshots, video, test logs, RTT and frame times.
 - Physical Android/iPhone acceptance remains separate from browser emulation.
+
+## GitHub Actions release
+After verification and merge to main, configure repository variables `FIREBASE_PROJECT_ID` and `BLOCKBLAST_BACKEND_URL` (HTTPS backend origin), and a least-privilege Hosting deployment service account in the `FIREBASE_SERVICE_ACCOUNT` secret (never in source). Configure the firebase-production environment and run Firebase Hosting release manually on main. The workflow blocks deployment unless build, Co-op unit tests, and the backend leaderboard health check pass. It collects third-party notices into the deployed build. Review missing upstream notice files before release. Browser emulation and physical-device acceptance are still separate gates.

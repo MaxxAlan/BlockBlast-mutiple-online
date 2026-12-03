@@ -303,6 +303,8 @@ function App() {
         </div>
       )}
 
+      {view === 'home' && <footer className="project-credits">© 2026 MaxxAlan &amp; contributors · <a href="/credits.html" target="_blank" rel="noopener noreferrer">Credits &amp; Licenses</a></footer>}
+
       {/* ── WAITING ROOM ──────────────────────── */}
       {view === 'lobby_waiting' && (
         <div className="waiting-container">

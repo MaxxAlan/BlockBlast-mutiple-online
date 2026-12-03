@@ -7,7 +7,7 @@
     "start": "node server.js"
   },
   "keywords": [],
-  "author": "",
+  "author": "MaxxAlan and contributors",
   "license": "ISC",
   "type": "module",
   "dependencies": {

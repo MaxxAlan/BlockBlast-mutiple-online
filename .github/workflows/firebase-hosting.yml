@@ -1,0 +1,57 @@
+name: Firebase Hosting release
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: firebase-hosting-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.2'
+          cache: npm
+          cache-dependency-path: |
+            client/package-lock.json
+            server/package-lock.json
+      - run: npm ci --prefix client
+      - run: npm ci --prefix server
+      - run: node --test server/coop.test.js
+      - run: npm --prefix client run build
+        env:
+          VITE_BACKEND_URL: ${{ vars.BLOCKBLAST_BACKEND_URL }}
+      - run: node scripts/collect-licenses.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blockblast-dist
+          path: client/dist
+  deploy:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: firebase-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: blockblast-dist
+          path: client/dist
+      - name: Check backend configuration
+        env:
+          BACKEND: ${{ vars.BLOCKBLAST_BACKEND_URL }}
+          PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+        run: |
+          test -n "$PROJECT_ID"
+          case "$BACKEND" in https://*) ;; *) echo "Missing HTTPS backend URL"; exit 1;; esac
+          curl --fail --silent --show-error --max-time 30 "$BACKEND/api/leaderboard" | python3 -c "import json,sys; x=json.load(sys.stdin); assert all(isinstance(x.get(k),list) for k in ['solo','coop','versus'])"
+      - uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: ${{ vars.FIREBASE_PROJECT_ID }}
+          channelId: live

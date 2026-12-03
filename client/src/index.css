@@ -1223,3 +1223,6 @@ body.game-active {
   .btn, .btn-back { min-height: 44px; }
   input { font-size: 16px; }
 }
+
+.project-credits { text-align:center; font-size: .8rem; color: #aebdd1; padding: 1rem; }
+.project-credits a { color: #93c5fd; }
