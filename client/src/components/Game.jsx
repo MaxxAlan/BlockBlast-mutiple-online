@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Board from './Board';
 import Shapes from './Shapes';
-import { socket } from '../socket';
+import { socket, URL } from '../socket';
 import {
   createEmptyBoard,
   getRandomShapes,
@@ -99,6 +99,12 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
   roomIdRef.current = roomId;
   
   const lastEmitRef = useRef(0);
+  const revisionRef = useRef(null);
+  const pendingRef = useRef(false);
+  const animationRef = useRef(false);
+  const [syncReady, setSyncReady] = useState(!isMultiplayer);
+  const [online, setOnline] = useState(socket.connected);
+  const remoteExpiry = useRef(null);
   
   // Remote drag state for streaming
   const [remoteDrag, setRemoteDrag] = useState(null);
@@ -113,7 +119,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
       setShapes(ts.shapes);
       setTrainingStepIdx(0);
     } else if (isCoop && roomId) {
-      socket.emit('coop_request_init', roomId);
+      // Requested after listeners are installed.
     } else if (!isCoop) {
       if (mode === 'solo') {
         setShapes(prev => {
@@ -158,7 +164,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
 
   // ── Sync to server (Versus) ──────────────────────────────
   useEffect(() => {
-    if (isVersus && roomId) socket.emit('update_state', { roomId, score, board });
+    if (isVersus && roomId && socket.connected) socket.emit('update_state', { roomId, score, board });
   }, [board, score, isVersus, roomId]);
 
   // ── Socket listeners ─────────────────────────────────────
@@ -179,42 +185,42 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
       });
     }
     if (isCoop) {
-      socket.on('coop_init_state', (data) => {
-        setGameOver(false);
+      const applySnapshot = data => {
+        if (!data || data.roomId !== roomId || !data.revision || !data.board || !data.shapes) return;
+        revisionRef.current = data.revision;
+        pendingRef.current = false;
+        boardRef.current = data.board;
+        shapesRef.current = data.shapes;
+        setBoard(data.board);
+        setScore(data.score ?? 0);
+        setShapes(data.shapes);
+        setGameOver(checkGameOver(data.board, data.shapes));
         setCoopRestarting(false);
-        if (data.board) setBoard(data.board);
-        if (data.score) setScore(data.score);
-        if (data.shapes) {
-          setShapes(data.shapes);
-          if (data.board && checkGameOver(data.board, data.shapes)) {
-            setGameOver(true);
-          }
-        }
-      });
-      socket.on('coop_board_update', (data) => { 
-        setBoard(data.board); 
-        setScore(data.score);
-        if (data.shapes) {
-          setShapes(data.shapes);
-          if (checkGameOver(data.board, data.shapes)) {
-            setGameOver(true);
-            playGameOverSound();
-          }
-        }
-      });
-      socket.on('coop_shapes_update', (data) => {
-        setShapes(data);
-      });
-      socket.on('coop_drag_stream', (data) => {
-        setRemoteDrag(data);
-      });
-      socket.on('coop_drag_stream_end', () => {
+        setSyncReady(true);
         setRemoteDrag(null);
+      };
+      socket.on('coop_init_state', applySnapshot);
+      socket.on('coop_board_update', applySnapshot);
+      socket.on('coop_drag_stream', data => {
+        if (data.roomId !== roomId || data.revision !== revisionRef.current) return;
+        setRemoteDrag(data);
+        clearTimeout(remoteExpiry.current);
+        remoteExpiry.current = setTimeout(() => setRemoteDrag(null), 1200);
       });
+      socket.on('coop_drag_stream_end', () => setRemoteDrag(null));
       socket.on('coop_restarting_soon', () => {
         setCoopRestarting(true);
       });
     }
+    const requestSync = () => {
+      setOnline(true);
+      setOpponentLeft(false);
+      if (isCoop) { setSyncReady(false); socket.emit('coop_request_init', roomId); }
+    };
+    const disconnected = () => { setOnline(false); setSyncReady(false); pendingRef.current = false; setRemoteDrag(null); };
+    socket.on('connect', requestSync);
+    socket.on('disconnect', disconnected);
+    if (socket.connected) requestSync();
     socket.on('opponent_left', () => { setOpponentLeft(true); });
     return () => {
       socket.off('opponent_update');
@@ -228,6 +234,9 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
       socket.off('coop_drag_stream');
       socket.off('coop_drag_stream_end');
       socket.off('opponent_left');
+      socket.off('connect', requestSync);
+      socket.off('disconnect', disconnected);
+      clearTimeout(remoteExpiry.current);
     };
   }, [isMultiplayer, isVersus, isCoop, roomId]);
 
@@ -257,10 +266,10 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
   useEffect(() => {
     if (uid && mode && !isTraining) {
       fetch(`${URL}/api/user/${uid}`)
-        .then(r => r.json())
+        .then(r => { if (!r.ok) throw new Error('Score API unavailable'); return r.json(); })
         .then(data => {
-          if (mode === 'solo' && data.solo_high_score > maxScore) setMaxScore(data.solo_high_score);
-          if (mode === 'coop' && data.coop_high_score > maxScore) setMaxScore(data.coop_high_score);
+          if (mode === 'solo') setMaxScore(prev => Math.max(prev, data.solo_high_score || 0));
+          if (mode === 'coop') setMaxScore(prev => Math.max(prev, data.coop_high_score || 0));
         })
         .catch(console.error);
     }
@@ -305,192 +314,94 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
   };
 
   const moveFloating = (x, y) => {
-    if (!floatingRef.current) return;
-    // Use transform for positioning — React won't override since transform
-    // is always set to 'translate(X,Y) translate(-50%,-110%)' and managed via DOM
-    const verticalOffset = isMobileRef.current ? 160 : 110;
-    floatingRef.current.style.transform = `translate(calc(${x}px - 50%), calc(${y}px - ${verticalOffset}%))`;
+    const el = floatingRef.current;
+    if (!el) return;
+    const lift = isMobileRef.current ? 48 : 12;
+    el.style.transform = `translate(calc(${x}px - 50%), calc(${y - lift}px - 100%))`;
   };
 
-  // ── GLOBAL pointer handlers (mounted once, always active) ──
-  // This fixes the mouse drag bug: no async delay from useEffect!
-  // Handlers read dragRef.current to decide whether to act.
   useEffect(() => {
-    let lastCellKey = null;
-
-    const onMove = (e) => {
-      if (!dragRef.current.active) return;
-      const x = e.clientX ?? e.touches?.[0]?.clientX;
-      const y = e.clientY ?? e.touches?.[0]?.clientY;
-      if (x == null || y == null) return;
-
-      dragRef.current.x = x;
-      dragRef.current.y = y;
-
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-      rafRef.current = requestAnimationFrame(() => {
-        moveFloating(x, y);
-
-        // ── Mathematical Hit-Test ─────────────────────────────────────────
-        const mat = dragRef.current.matrix;
-        let hitRow = null, hitCol = null;
-
-        if (!dragRef.current.boardRect) {
-          const boardEl = document.querySelector('.grid-container:not(.opponent-grid)');
-          if (boardEl) dragRef.current.boardRect = boardEl.getBoundingClientRect();
-        }
-
-        if (!dragRef.current.floatWidth && floatingRef.current) {
-          dragRef.current.floatWidth = floatingRef.current.offsetWidth;
-          dragRef.current.floatHeight = floatingRef.current.offsetHeight;
-        }
-
-        if (dragRef.current.boardRect && dragRef.current.floatWidth) {
-
-          const boardRect = dragRef.current.boardRect;
-          const floatWidth = dragRef.current.floatWidth;
-          const floatHeight = dragRef.current.floatHeight;
-          
-          const verticalOffset = isMobileRef.current ? 1.6 : 1.1; // Matches moveFloating offset 160% vs 110%
-          
-          const floatLeft = x - (floatWidth / 2);
-          const floatTop = y - (floatHeight * verticalOffset);
-          
-          const cellSize = boardRect.width / 8;
-          const floatHalfCell = isMobileRef.current ? 14 : 24;
-          
-          const topX = floatLeft + floatHalfCell;
-          const topY = floatTop + floatHalfCell;
-
-          hitCol = Math.floor((topX - boardRect.left) / cellSize);
-          hitRow = Math.floor((topY - boardRect.top) / cellSize);
-        }
-        
-        let pRow = null, pCol = null;
-
-        if (hitRow !== null && hitCol !== null) {
-          const key = `${hitRow}-${hitCol}`;
-          if (key !== lastCellKey) {
-            lastCellKey = key;
-            // canPlaceShape gracefully handles out of bounds (returning false)
-            if (canPlaceShape(boardRef.current, mat, hitRow, hitCol)) {
-              const ps = { matrix: mat, row: hitRow, col: hitCol, colorId: dragRef.current.colorId };
-              previewRef.current = ps;
-              setPreviewState(ps);
-              pRow = hitRow; pCol = hitCol;
-            } else {
-              previewRef.current = null;
-              setPreviewState(null);
-            }
-          } else if (previewRef.current) {
-            pRow = previewRef.current.row;
-            pCol = previewRef.current.col;
-          }
-        } else {
-          lastCellKey = null;
-          previewRef.current = null;
-          setPreviewState(null);
-        }
-        
-        // Broadcast drag roughly every 50ms (~20fps) to save bandwidth
-        if (isCoopRef.current && roomIdRef.current) {
-          const now = Date.now();
-          if (now - lastEmitRef.current > 50) {
-            lastEmitRef.current = now;
-            socket.emit('coop_drag_move', {
-              roomId: roomIdRef.current,
-              x, y,
-              matrix: mat,
-              colorId: dragRef.current.colorId,
-              shapeIndex: dragRef.current.index,
-              previewRow: pRow,
-              previewCol: pCol
-            });
-          }
-        }
-      });
+    const hitTest = (x, y) => {
+      const drag = dragRef.current;
+      const grid = document.querySelector('.grid-container:not(.opponent-grid)');
+      const first = grid?.querySelector('[data-row="0"][data-col="0"]');
+      const second = grid?.querySelector('[data-row="0"][data-col="1"]');
+      const below = grid?.querySelector('[data-row="1"][data-col="0"]');
+      if (!first || !second || !below || !drag.matrix) return null;
+      const cell = first.getBoundingClientRect();
+      const dx = second.getBoundingClientRect().left - cell.left;
+      const dy = below.getBoundingClientRect().top - cell.top;
+      if (dx <= 0 || dy <= 0) return null;
+      const lift = isMobileRef.current ? 48 : 12;
+      const width = floatingRef.current?.offsetWidth || drag.matrix[0].length * dx;
+      const height = floatingRef.current?.offsetHeight || drag.matrix.length * dy;
+      const col = Math.round((x - width / 2 - cell.left) / dx);
+      const row = Math.round((y - lift - height - cell.top) / dy);
+      if (!canPlaceShape(boardRef.current, drag.matrix, row, col)) return null;
+      return { matrix: drag.matrix, row, col, colorId: drag.colorId };
     };
-
-    const onUp = (e) => {
-      if (!dragRef.current.active) return;
+    const renderMove = (x, y) => {
+      moveFloating(x, y);
+      const pr = hitTest(x, y);
+      const old = previewRef.current;
+      previewRef.current = pr;
+      if (old?.row !== pr?.row || old?.col !== pr?.col || old?.matrix !== pr?.matrix) setPreviewState(pr);
+      const drag = dragRef.current;
+      const now = Date.now();
+      if (isCoopRef.current && socket.connected && now - lastEmitRef.current >= 50) {
+        lastEmitRef.current = now;
+        socket.volatile.emit('coop_drag_move', { roomId: roomIdRef.current, revision: drag.revision, shapeIndex: drag.index, matrix: drag.matrix, previewRow: pr?.row ?? null, previewCol: pr?.col ?? null });
+      }
+    };
+    const onMove = e => {
+      const drag = dragRef.current;
+      if (!drag.active || e.pointerId !== drag.pointerId) return;
+      drag.x = e.clientX; drag.y = e.clientY;
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(() => renderMove(drag.x, drag.y));
+    };
+    const finish = (e, commit) => {
+      const drag = dragRef.current;
+      if (!drag.active || (e?.pointerId != null && e.pointerId !== drag.pointerId)) return;
+      cancelAnimationFrame(rafRef.current);
+      const pr = commit ? hitTest(e.clientX, e.clientY) : null;
+      drag.active = false;
       document.body.classList.remove('dragging');
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-      lastCellKey = null;
-
-      const pr = previewRef.current;
-      const idx = dragRef.current.index;
-      const mat = dragRef.current.matrix;
-
-      // Reset cached metrics
-      dragRef.current.boardRect = null;
-      dragRef.current.floatWidth = null;
-      dragRef.current.floatHeight = null;
-
-      // Reset drag state BEFORE committing drop (avoids double-trigger)
-      dragRef.current.active = false;
+      if (drag.target?.hasPointerCapture?.(drag.pointerId)) drag.target.releasePointerCapture(drag.pointerId);
       setDragState({ active: false, matrix: null, index: null });
-      previewRef.current = null;
-      setPreviewState(null);
-      
-      if (isCoopRef.current && roomIdRef.current) {
-         socket.emit('coop_drag_end', roomIdRef.current);
-      }
-
-      if (pr) commitDropRef.current?.(mat, idx, pr.row, pr.col);
+      previewRef.current = null; setPreviewState(null);
+      if (isCoopRef.current && socket.connected) socket.emit('coop_drag_end', roomIdRef.current);
+      if (pr && (!isCoopRef.current || drag.revision === revisionRef.current)) commitDropRef.current?.(drag.matrix, drag.index, pr.row, pr.col);
     };
-
-    const onRotate = (e) => {
-      if (!dragRef.current.active) return;
-      if (e.type === 'contextmenu' || (e.type === 'keydown' && e.code === 'Space')) {
-        e.preventDefault();
-        const rotated = rotateMatrix(dragRef.current.matrix);
-        dragRef.current.matrix = rotated;
-        setDragState(prev => ({ ...prev, matrix: rotated }));
-        const { x, y } = dragRef.current;
-        // Re-use same visual-center offset as onMove
-        const nRows = rotated.length;
-        const cellPx = isMobileRef.current ? (28 + 3) : (48 + 6);
-        const hitY = Math.max(1, Math.round(y - nRows * cellPx * 0.6));
-        const elements = document.elementsFromPoint(x, hitY);
-        const cellNode = elements.find(
-          el => el.classList.contains('grid-cell') && !el.closest('.opponent-grid')
-        );
-        if (cellNode) {
-          const row = parseInt(cellNode.dataset.row, 10);
-          const col = parseInt(cellNode.dataset.col, 10);
-          if (canPlaceShape(boardRef.current, rotated, row, col)) {
-            const ps = { matrix: rotated, row, col, colorId: dragRef.current.colorId };
-            previewRef.current = ps;
-            setPreviewState(ps);
-          } else {
-            previewRef.current = null;
-            setPreviewState(null);
-          }
-        }
-      }
+    const onUp = e => finish(e, true);
+    const onCancel = e => finish(e, false);
+    const onHidden = () => { if (document.hidden) onCancel(); };
+    const onRotate = e => {
+      const drag = dragRef.current;
+      if (!drag.active || (e.type !== 'contextmenu' && e.code !== 'Space')) return;
+      e.preventDefault();
+      drag.matrix = rotateMatrix(drag.matrix);
+      setDragState(prev => ({ ...prev, matrix: drag.matrix }));
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(() => renderMove(drag.x, drag.y));
     };
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('touchmove', onMove, { passive: false });
-    window.addEventListener('touchend', onUp);
-    window.addEventListener('contextmenu', onRotate);
-    window.addEventListener('keydown', onRotate);
-
+    const events = {pointermove:onMove,pointerup:onUp,pointercancel:onCancel,lostpointercapture:onCancel,blur:onCancel,resize:onCancel,contextmenu:onRotate,keydown:onRotate};
+    Object.entries(events).forEach(([name,handler])=>window.addEventListener(name,handler));
+    document.addEventListener('visibilitychange', onHidden);
+    socket.on('disconnect', onCancel);
     return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('touchmove', onMove);
-      window.removeEventListener('touchend', onUp);
-      window.removeEventListener('contextmenu', onRotate);
-      window.removeEventListener('keydown', onRotate);
+      onCancel();
+      Object.entries(events).forEach(([name,handler])=>window.removeEventListener(name,handler));
+      document.removeEventListener('visibilitychange', onHidden);
+      socket.off('disconnect', onCancel);
     };
-  }, []); // ← EMPTY deps: mounted once, handlers use refs — no stale closures
+  }, []);
 
   // ── Drag start ───────────────────────────────────────────
   const handleDragStart = useCallback((e, shape, index) => {
-    if (gameOver) return;
-    if (isCoopRef.current && remoteDragRef.current) return; // Wait for other player to finish
+    if (gameOver || dragRef.current.active || animationRef.current || pendingRef.current || e.isPrimary === false || e.button !== 0) return;
+    if (isMultiplayer && !socket.connected) return;
+    if (isCoop && (!syncReady || coopRestarting)) return;
 
     // Prevent text selection and default browser drag if cancelable
     if (e.cancelable) e.preventDefault();
@@ -501,22 +412,35 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
     const y = e.clientY ?? e.touches?.[0]?.clientY ?? 0;
 
     // Set ref FIRST (handlers check this synchronously)
-    dragRef.current = { active: true, matrix, index, colorId, x, y };
+    dragRef.current = { active: true, matrix, index, colorId, x, y, pointerId: e.pointerId, target: e.currentTarget, revision: revisionRef.current };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
     // Trigger React render (show floating block with correct matrix)
     setDragState({ active: true, matrix, index, colorId });
-  }, [gameOver]);
+  }, [gameOver, isMultiplayer, isCoop, syncReady, coopRestarting]);
 
   // Once floating block renders, update its position from dragRef if needed
   const setFloatingRef = useCallback((el) => {
     floatingRef.current = el;
     if (el && dragRef.current.active) {
       const { x, y } = dragRef.current;
-      el.style.transform = `translate(calc(${x}px - 50%), calc(${y}px - 110%))`;
+      moveFloating(x, y);
     }
   }, []);
 
   // ── Commit shape drop (with clear animation) ─────────────
   const commitShapeDrop = useCallback((shapeMatrix, shapeIndex, startRow, startCol) => {
+    if (!shapesRef.current[shapeIndex] || !canPlaceShape(boardRef.current, shapeMatrix, startRow, startCol)) return;
+    if (isCoop) {
+      if (!socket.connected || pendingRef.current || !revisionRef.current) return;
+      pendingRef.current = true;
+      socket.timeout(4000).emit('coop_place_block', { roomId, revision: revisionRef.current, shapeIndex, matrix: shapeMatrix, row: startRow, col: startCol }, (err, result) => {
+        pendingRef.current = false;
+        if (err || !result?.ok) {
+          if (socket.connected) { setSyncReady(false); socket.emit('coop_request_init', roomId); }
+        } else playPlaceSound();
+      });
+      return;
+    }
     const currentBoard = boardRef.current;
     const colorId = shapesRef.current[shapeIndex]?.colorId || 1;
     let placed = placeShape(currentBoard, shapeMatrix, colorId, startRow, startCol);
@@ -552,6 +476,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
       });
 
       // Show placed board first (with the new blocks)
+      animationRef.current = true;
       setBoard(placed);
 
       // After 1 frame, start flash animation
@@ -561,11 +486,12 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
 
         // After animation completes, apply the actual clear
         setTimeout(() => {
+          animationRef.current = false;
           setClearingCells(new Set());
           const { newBoard: cleared } = checkAndClearLines(placed);
           setBoard(cleared);
           
-          const newScoreValue = score + shapeScore + (linesCleared * 100 * comboMult);
+          const newScoreValue = score + shapeScore + (linesCleared * 100);
           setScore(newScoreValue);
           
           setShapes(prev => {
@@ -589,8 +515,6 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
                nsShapes.splice(shapeIndex, 1);
                upcoming = nsShapes.length === 0 ? getRandomShapes(3, newScoreValue) : nsShapes;
             }
-            
-            if (isCoop) socket.emit('coop_place_block', { roomId, newBoard: cleared, newScore: newScoreValue, newShapes: upcoming });
             
             if (upcoming && upcoming.length > 0 && checkGameOver(cleared, upcoming)) {
               setGameOver(true);
@@ -631,8 +555,6 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
            upcoming = nsShapes.length === 0 ? getRandomShapes(3, newScoreValue) : nsShapes;
         }
         
-        if (isCoop) socket.emit('coop_place_block', { roomId, newBoard: placed, newScore: newScoreValue, newShapes: upcoming });
-        
         if (upcoming && upcoming.length > 0 && checkGameOver(placed, upcoming)) {
           setGameOver(true);
           playGameOverSound();
@@ -642,7 +564,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
         return upcoming || [];
       });
     }
-  }, [isCoop, isVersus, roomId]);
+  }, [isCoop, isVersus, roomId, score, isTraining, trainingScript, trainingStepIdx, uid, mode]);
   // Keep ref in sync so the mount-time useEffect closure can call latest version
   commitDropRef.current = commitShapeDrop;
 
@@ -657,7 +579,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
   const showOpponent = isVersus || isPvE;
 
   // Track max high score locally for display
-  const [maxScore, setMaxScore] = useState(202805);
+  const [maxScore, setMaxScore] = useState(0);
   useEffect(() => { if (score > maxScore) setMaxScore(score); }, [score, maxScore]);
 
   return (
@@ -771,6 +693,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
           <div className="game-status-banner game-status-banner--opponent">Đồng đội / Đối thủ đã thoát!</div>
         )}
 
+        {isMultiplayer && (!online || (isCoop && !syncReady)) && <div role="status" className="game-status-banner">Đang đồng bộ lại kết nối…</div>}
         <div className="board-and-shapes">
           <Board
             board={board}
@@ -810,24 +733,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
         </div>
       )}
 
-      {/* ─── REMOTE FLOATING CLONE (CO-OP STREAM) ─── */}
-      {!dragState.active && remoteDrag && remoteDrag.matrix && (
-        <div
-          className={`floating-block ${isMobile ? 'floating-block--mobile' : ''}`}
-          style={{ 
-            transform: `translate(calc(${remoteDrag.x}px - 50%), calc(${remoteDrag.y}px - 110%))`,
-            opacity: 0.85
-          }}
-        >
-          {remoteDrag.matrix.map((row, rIdx) => (
-            <div key={rIdx} className="shape-row">
-              {row.map((cell, cIdx) => (
-                <div key={cIdx} className={`floating-cell ${cell === 0 ? 'empty' : `color-${remoteDrag.colorId || 1}`}`} />
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
+      {/* Remote preview uses shared board coordinates. */}
     </div>
     </div>
   );

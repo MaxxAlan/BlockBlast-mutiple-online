@@ -9,7 +9,7 @@ export default function Leaderboard({ onClose, isMobile }) {
 
   useEffect(() => {
     fetch(`${URL}/api/leaderboard`)
-      .then(r => r.json())
+      .then(r => { if (!r.ok) throw new Error('Leaderboard unavailable'); return r.json(); })
       .then(d => {
         setData(d);
         setLoading(false);

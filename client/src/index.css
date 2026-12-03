@@ -1214,3 +1214,12 @@ body.game-active {
   z-index: -1;
   filter: blur(8px);
 }
+.shape { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.floating-block, .preview-shape-cell { pointer-events: none; }
+@media (max-width: 767px) {
+  .app-container { min-height: 100dvh; padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  .app-header { padding-top: env(safe-area-inset-top); }
+  .shapes-tray--mobile { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .btn, .btn-back { min-height: 44px; }
+  input { font-size: 16px; }
+}
