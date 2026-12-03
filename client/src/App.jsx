@@ -306,6 +306,7 @@ function App() {
 
       {view === 'home' && <footer className="project-credits">© 2026 MaxxAlan &amp; contributors · Personal use only · AS IS · <a href="/credits.html" target="_blank" rel="noopener noreferrer">Credits &amp; Licenses</a></footer>}
 
+      {view === 'home' && <p className="project-credits">Chơi miễn phí · Không cần tài khoản · Dữ liệu tạm trong RAM, không lưu lâu dài.</p>}
       {/* ── WAITING ROOM ──────────────────────── */}
       {view === 'lobby_waiting' && (
         <div className="waiting-container">

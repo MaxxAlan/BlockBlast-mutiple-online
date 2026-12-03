@@ -1,178 +1,39 @@
-import Database from 'better-sqlite3';
-import path from 'path';
-
-const dbPath = path.join(process.cwd(), 'game_database.db');
-const db = new Database(dbPath);
-
-// Initialize Tables
-db.pragma('journal_mode = WAL'); // Performance mode
-
-// Users table
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    uid TEXT PRIMARY KEY,
-    ip_address TEXT,
-    nickname TEXT,
-    solo_high_score INTEGER DEFAULT 0,
-    coop_high_score INTEGER DEFAULT 0,
-    versus_wins INTEGER DEFAULT 0,
-    last_login DATETIME DEFAULT CURRENT_TIMESTAMP
-  )
-`);
-
-// Match History Table
-db.exec(`
-  CREATE TABLE IF NOT EXISTS match_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    mode TEXT,
-    player_uid TEXT,
-    score INTEGER,
-    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-  )
-`);
-
-// Rooms Table
-db.exec(`
-  CREATE TABLE IF NOT EXISTS rooms (
-    roomId TEXT PRIMARY KEY,
-    mode TEXT,
-    sharedScore INTEGER DEFAULT 0,
-    sharedBoard TEXT,
-    sharedShapes TEXT,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  )
-`);
-
-// Team Records Table
-db.exec(`
-  CREATE TABLE IF NOT EXISTS team_records (
-    team_hash TEXT,
-    mode TEXT,
-    high_score INTEGER DEFAULT 0,
-    player_names TEXT,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (team_hash, mode)
-  )
-`);
-
-// Database Helper Methods
-export function getUser(uid) {
-  return db.prepare('SELECT * FROM users WHERE uid = ?').get(uid);
-}
-
-export function upsertUser(uid, ip, nickname) {
-  const existing = getUser(uid);
-  if (!existing) {
-    db.prepare(`
-      INSERT INTO users (uid, ip_address, nickname) 
-      VALUES (?, ?, ?)
-    `).run(uid, ip, nickname);
-  } else {
-    db.prepare(`
-      UPDATE users SET ip_address = ?, nickname = ?, last_login = CURRENT_TIMESTAMP WHERE uid = ?
-    `).run(ip || existing.ip_address, nickname || existing.nickname, uid);
+// Ephemeral player store. No filesystem, database, IP address or match history.
+export function createPlayerStore({ limit = 2000, ttl = 6 * 60 * 60 * 1000, now = Date.now } = {}) {
+  const users = new Map();
+  const validId = uid => typeof uid === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(uid);
+  const sweep = () => { for (const [id, u] of users) if (now() - u.lastSeen >= ttl) users.delete(id); };
+  function getUser(uid) {
+    const u = users.get(uid);
+    if (!u) return undefined;
+    if (now() - u.lastSeen >= ttl) { users.delete(uid); return undefined; }
+    return { nickname: u.nickname, solo_high_score: u.solo_high_score, coop_high_score: u.coop_high_score, versus_wins: u.versus_wins };
   }
-  return getUser(uid);
-}
-
-export function updateHighScore(uid, mode, score) {
-  const user = getUser(uid);
-  if (!user) return;
-  
-  if (mode === 'solo' && score > user.solo_high_score) {
-    db.prepare('UPDATE users SET solo_high_score = ? WHERE uid = ?').run(score, uid);
-    db.prepare('INSERT INTO match_history (mode, player_uid, score) VALUES (?, ?, ?)').run('solo', uid, score);
-  } else if (mode === 'coop' && score > user.coop_high_score) {
-    db.prepare('UPDATE users SET coop_high_score = ? WHERE uid = ?').run(score, uid);
-    db.prepare('INSERT INTO match_history (mode, player_uid, score) VALUES (?, ?, ?)').run('coop', uid, score);
+  function upsertUser(uid, nickname) {
+    if (!validId(uid) || typeof nickname !== 'string') return false;
+    sweep();
+    const u = users.get(uid) || { solo_high_score: 0, coop_high_score: 0, versus_wins: 0, nickname: '' };
+    if (!users.has(uid) && users.size >= limit) users.delete(users.keys().next().value);
+    u.nickname = nickname.trim().slice(0, 15) || u.nickname || 'Guest';
+    u.lastSeen = now();
+    users.delete(uid); users.set(uid,u);
+    return true;
   }
-}
-
-export function addVersusWin(uid) {
-  db.prepare('UPDATE users SET versus_wins = versus_wins + 1 WHERE uid = ?').run(uid);
-  db.prepare('INSERT INTO match_history (mode, player_uid, score) VALUES (?, ?, ?)').run('versus_win', uid, 1);
-}
-
-export function logGameOver(uid, mode, score) {
-  try {
-    db.prepare('INSERT INTO match_history (mode, player_uid, score) VALUES (?, ?, ?)').run(`${mode}_gameover`, uid, score || 0);
-  } catch (e) {
-    console.error('Error logging game over:', e);
+  function updateHighScore(uid, mode, score) {
+    if (!getUser(uid) || !['solo','coop'].includes(mode) || !Number.isSafeInteger(score) || score < 0 || score > 100000000) return;
+    const u = users.get(uid);
+    const key = mode + '_high_score';
+    u[key] = Math.max(u[key], score); u.lastSeen = now();
   }
-}
-
-export function getTeamRecord(teamHash, mode) {
-  return db.prepare('SELECT * FROM team_records WHERE team_hash = ? AND mode = ?').get(teamHash, mode);
-}
-
-export function updateTeamRecord(teamHash, mode, score, playerNames) {
-  const existing = getTeamRecord(teamHash, mode);
-  if (!existing) {
-    db.prepare('INSERT INTO team_records (team_hash, mode, high_score, player_names) VALUES (?, ?, ?, ?)').run(teamHash, mode, score, playerNames);
-  } else if (score > existing.high_score) {
-    db.prepare('UPDATE team_records SET high_score = ?, player_names = ?, updated_at = CURRENT_TIMESTAMP WHERE team_hash = ? AND mode = ?').run(score, playerNames, teamHash, mode);
+  function addVersusWin(uid) {
+    if (!getUser(uid)) return;
+    const u = users.get(uid); u.versus_wins = Math.min(u.versus_wins + 1, 1000000); u.lastSeen = now();
   }
-}
-
-export function getLeaderboards() {
-  const solo = db.prepare('SELECT nickname, solo_high_score FROM users WHERE solo_high_score > 0 ORDER BY solo_high_score DESC LIMIT 10').all();
-  const coop = db.prepare('SELECT nickname, coop_high_score FROM users WHERE coop_high_score > 0 ORDER BY coop_high_score DESC LIMIT 10').all();
-  const versus = db.prepare('SELECT nickname, versus_wins FROM users WHERE versus_wins > 0 ORDER BY versus_wins DESC LIMIT 10').all();
-  
-  return { solo, coop, versus };
-}
-
-export function upsertRoom(roomId, mode, sharedScore, sharedBoard, sharedShapes) {
-  const existing = getRoom(roomId);
-  const boardStr = sharedBoard ? JSON.stringify(sharedBoard) : null;
-  const shapesStr = sharedShapes ? JSON.stringify(sharedShapes) : null;
-  
-  if (!existing) {
-    db.prepare(`
-      INSERT INTO rooms (roomId, mode, sharedScore, sharedBoard, sharedShapes)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(roomId, mode, sharedScore || 0, boardStr, shapesStr);
-  } else {
-    db.prepare(`
-      UPDATE rooms 
-      SET mode = ?, sharedScore = ?, sharedBoard = ?, sharedShapes = ?, updated_at = CURRENT_TIMESTAMP 
-      WHERE roomId = ?
-    `).run(mode, sharedScore || 0, boardStr, shapesStr, roomId);
+  function getLeaderboards() {
+    sweep();
+    const rank = key => [...users.values()].filter(u=>u[key]>0).sort((a,b)=>b[key]-a[key]).slice(0,10).map(u=>({nickname:u.nickname,[key]:u[key]}));
+    return { solo:rank('solo_high_score'), coop:rank('coop_high_score'), versus:rank('versus_wins') };
   }
+  return { getUser, upsertUser, updateHighScore, addVersusWin, getLeaderboards, sweep };
 }
-
-export function getRoom(roomId) {
-  const room = db.prepare('SELECT * FROM rooms WHERE roomId = ?').get(roomId);
-  if (room) {
-    try {
-      room.sharedBoard = room.sharedBoard ? JSON.parse(room.sharedBoard) : null;
-      room.sharedShapes = room.sharedShapes ? JSON.parse(room.sharedShapes) : null;
-    } catch (e) {
-      console.error('Error parsing room data from DB:', e);
-    }
-  }
-  return room;
-}
-
-export function deleteRoom(roomId) {
-  try {
-    db.prepare('DELETE FROM rooms WHERE roomId = ?').run(roomId);
-  } catch (e) {
-    console.error(`Error deleting room ${roomId}:`, e);
-  }
-}
-
-export function deleteOldRooms(days = 30) {
-  try {
-    const info = db.prepare(`
-      DELETE FROM rooms WHERE updated_at <= datetime('now', '-' || ? || ' days')
-    `).run(days);
-    if (info.changes > 0) {
-      console.log(`Cleaned up ${info.changes} old rooms from database.`);
-    }
-  } catch (e) {
-    console.error('Error deleting old rooms:', e);
-  }
-}
-
-export default db;
+export const { getUser, upsertUser, updateHighScore, addVersusWin, getLeaderboards, sweep } = createPlayerStore();

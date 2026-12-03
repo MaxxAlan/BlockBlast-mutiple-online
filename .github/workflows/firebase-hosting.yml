@@ -25,10 +25,10 @@ jobs:
             server/package-lock.json
       - run: npm ci --prefix client
       - run: npm ci --prefix server
-      - run: node --test server/coop.test.js
+      - run: npm --prefix server test
       - run: npm --prefix client run build
         env:
-          VITE_BACKEND_URL: ${{ vars.BLOCKBLAST_BACKEND_URL }}
+          VITE_BACKEND_URL: ${{ vars.BLOCKBLAST_BACKEND_URL || 'https://blockblast-backend-hj5k.onrender.com' }}
       - run: node scripts/collect-licenses.mjs
       - uses: actions/upload-artifact@v4
         with:
@@ -47,8 +47,8 @@ jobs:
           path: client/dist
       - name: Check Firebase deployment prerequisites
         env:
-          BACKEND: ${{ vars.BLOCKBLAST_BACKEND_URL }}
-          PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          BACKEND: ${{ vars.BLOCKBLAST_BACKEND_URL || 'https://blockblast-backend-hj5k.onrender.com' }}
+          PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID || 'blockblast-mutiple-online' }}
           FIREBASE_CREDENTIAL: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
           missing=0
@@ -61,5 +61,5 @@ jobs:
       - uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          projectId: ${{ vars.FIREBASE_PROJECT_ID }}
+          projectId: ${{ vars.FIREBASE_PROJECT_ID || 'blockblast-mutiple-online' }}
           channelId: live

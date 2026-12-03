@@ -57,6 +57,7 @@ export default function Leaderboard({ onClose, isMobile }) {
       <div className={`ldb-modal ${isMobile ? 'ldb-mobile' : ''}`}>
         <button className="ldb-close" onClick={onClose}>&times;</button>
         <h2 className="ldb-title">BẢNG VÀNG THÀNH TÍCH</h2>
+        <p>Điểm tạm thời — sẽ mất khi máy chủ khởi động lại.</p>
         
         <div className="ldb-tabs">
           <button className={activeTab === 'solo' ? 'active' : ''} onClick={() => setActiveTab('solo')}>⚡ Solo</button>

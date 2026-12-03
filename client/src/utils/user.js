@@ -1,16 +1,6 @@
-export function getUID() {
-  let uid = localStorage.getItem('player_uid');
-  if (!uid) {
-    uid = 'player_' + Math.random().toString(36).substr(2, 9);
-    localStorage.setItem('player_uid', uid);
-  }
-  return uid;
-}
-
-export function getNickname() {
-  return localStorage.getItem('player_nickname') || '';
-}
-
-export function setNickname(name) {
-  localStorage.setItem('player_nickname', name);
-}
+// Page-scoped identity: reload/close clears it. No cookies or browser storage.
+const uid = 'player_' + (globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2));
+let nickname = '';
+export const getUID = () => uid;
+export const getNickname = () => nickname;
+export const setNickname = name => { nickname = String(name).trim().slice(0,15); };

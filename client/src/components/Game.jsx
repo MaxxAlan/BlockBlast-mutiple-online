@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Board from './Board';
+import { memory } from '../utils/memory';
 import Shapes from './Shapes';
 import { socket, URL } from '../socket';
 import {
@@ -33,14 +34,14 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
   // ── Game state ──────────────────────────────────────────
   const [board, setBoard]       = useState(() => {
     if (mode === 'solo') {
-      const saved = localStorage.getItem('block_blast_solo_board');
+      const saved = memory.getItem('block_blast_solo_board');
       if (saved) return JSON.parse(saved);
     }
     return createEmptyBoard();
   });
   const [shapes, setShapes]     = useState(() => {
     if (mode === 'solo') {
-      const saved = localStorage.getItem('block_blast_solo_shapes');
+      const saved = memory.getItem('block_blast_solo_shapes');
       if (saved) {
         try {
           const parsed = JSON.parse(saved);
@@ -52,7 +53,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
   });
   const [score, setScore]       = useState(() => {
     if (mode === 'solo') {
-      const saved = localStorage.getItem('block_blast_solo_score');
+      const saved = memory.getItem('block_blast_solo_score');
       if (saved) return parseInt(saved, 10);
     }
     return 0;
@@ -124,7 +125,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
       if (mode === 'solo') {
         setShapes(prev => {
           if (!prev || prev.length === 0) {
-            const loadedScore = parseInt(localStorage.getItem('block_blast_solo_score') || '0', 10);
+            const loadedScore = parseInt(memory.getItem('block_blast_solo_score') || '0', 10);
             return getRandomShapes(3, loadedScore);
           }
           return prev;
@@ -136,17 +137,17 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
     }
   }, [isPvE, isCoop, isTraining, roomId, mode]);
 
-  // ── Auto Save to Local Storage ───────────────────────────
+  // ── Temporary Solo State (Page Memory) ───────────────────────────
   useEffect(() => {
     if (mode === 'solo') {
       if (!gameOver && shapes && shapes.length > 0) {
-        localStorage.setItem('block_blast_solo_board', JSON.stringify(board));
-        localStorage.setItem('block_blast_solo_shapes', JSON.stringify(shapes));
-        localStorage.setItem('block_blast_solo_score', score.toString());
+        memory.setItem('block_blast_solo_board', JSON.stringify(board));
+        memory.setItem('block_blast_solo_shapes', JSON.stringify(shapes));
+        memory.setItem('block_blast_solo_score', score.toString());
       } else if (gameOver) {
-        localStorage.removeItem('block_blast_solo_board');
-        localStorage.removeItem('block_blast_solo_shapes');
-        localStorage.removeItem('block_blast_solo_score');
+        memory.removeItem('block_blast_solo_board');
+        memory.removeItem('block_blast_solo_shapes');
+        memory.removeItem('block_blast_solo_score');
       }
     }
   }, [board, shapes, score, mode, gameOver]);
@@ -309,9 +310,9 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
       setOpponentGameOver(false);
     }
     if (mode === 'solo') {
-      localStorage.removeItem('block_blast_solo_score');
-      localStorage.removeItem('block_blast_solo_board');
-      localStorage.removeItem('block_blast_solo_shapes');
+      memory.removeItem('block_blast_solo_score');
+      memory.removeItem('block_blast_solo_board');
+      memory.removeItem('block_blast_solo_shapes');
     }
   };
 

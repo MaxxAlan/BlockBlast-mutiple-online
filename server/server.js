@@ -5,12 +5,7 @@ import { createEmptyBoard } from '../client/src/utils/gameLogic.js';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import cors from 'cors';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import { getUser, upsertUser, updateHighScore, addVersusWin, logGameOver, getLeaderboards, upsertRoom, getRoom, deleteOldRooms, deleteRoom } from './db.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+import { getUser, upsertUser, updateHighScore, addVersusWin, getLeaderboards, sweep } from './db.js';
 
 const app = express();
 const origins = (process.env.CLIENT_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
@@ -27,7 +22,8 @@ const io = new Server(httpServer, {
   connectionStateRecovery: { maxDisconnectionDuration: 60000, skipMiddlewares: false }
 });
 
-app.use(express.static(path.join(__dirname, '../public-path')));
+app.get('/', (_req, res) => res.json({ service: 'BlockBlast multiplayer', storage: 'memory-only' }));
+app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 app.get('/api/user/:uid', (req, res) => {
   try {
@@ -47,10 +43,7 @@ app.get('/api/leaderboard', (req, res) => {
   }
 });
 
-// Serve frontend for all other routes
-app.use((req, res, next) => {
-  res.sendFile(path.join(__dirname, '../public-path/index.html'));
-});
+// The frontend is served separately by Firebase Hosting or Vite in development.
 
 const SHAPES = [
   { matrix: [[1]], colorId: 1 },
@@ -79,27 +72,33 @@ const getRandomShapes = (count = 3) => {
   });
 };
 
-const rooms = Object.create(null); // Structure: { [roomId]: { mode, players: {} } }
+const rooms = Object.create(null); // Ephemeral rooms; only one backend instance.
+const MAX_ROOMS = 128;
+const MAX_COOP_PLAYERS = 8;
+setInterval(sweep, 60000).unref();
 
 io.on('connection', (socket) => {
   console.log('A user connected:', socket.id);
 
-  socket.on('init_user', ({ uid, nickname }) => {
+  socket.on('init_user', ({ uid, nickname } = {}) => {
     try {
       if (typeof uid !== 'string' || uid.length > 100 || typeof nickname !== 'string' || nickname.length > 15) return;
-      upsertUser(uid, 'not collected', nickname);
+      if (socket.data.uid && socket.data.uid !== uid) return;
+      if (upsertUser(uid, nickname)) socket.data.uid = uid;
     } catch (e) {
       console.error('Error init_user:', e);
     }
   });
 
-  socket.on('submit_score', ({ uid, mode, score }) => {
+  socket.on('submit_score', ({ uid, mode, score } = {}) => {
     try {
-      if (mode === 'versus') {
-        addVersusWin(uid);
-      } else {
-        updateHighScore(uid, mode, score);
+      if (!uid || uid !== socket.data.uid) return;
+      if (mode === 'solo') updateHighScore(uid, mode, score);
+      if (mode === 'coop') {
+        const room = Object.values(rooms).find(r => r.mode === 'coop' && r.players[socket.id]);
+        if (room) updateHighScore(uid, 'coop', room.sharedScore);
       }
+      // Versus wins are recorded from the opponent's game_over event below.
     } catch (e) {
       console.error('Error submit_score:', e);
     }
@@ -108,9 +107,11 @@ io.on('connection', (socket) => {
   socket.on('create_room', (data) => {
     const mode = data?.mode || data || 'versus';
     if (!['coop','versus'].includes(mode)) return socket.emit('error', 'Chế độ không hợp lệ');
-    const creatorName = data?.creatorName || '';
+    if (Object.values(rooms).some(r => r.players[socket.id])) return socket.emit('error', 'Hãy rời phòng hiện tại trước.');
+    if (Object.keys(rooms).length >= MAX_ROOMS) return socket.emit('error', 'Máy chủ đang đầy.');
+    const creatorName = typeof data?.creatorName === 'string' ? data.creatorName.slice(0,15) : '';
     let roomId;
-    do { roomId = Math.random().toString(36).slice(2, 6).toUpperCase(); } while (roomId.length !== 4 || rooms[roomId] || getRoom(roomId));
+    do { roomId = Math.random().toString(36).slice(2, 6).toUpperCase(); } while (roomId.length !== 4 || rooms[roomId]);
     const sharedShapes = mode === 'coop' ? getRandomShapes(3) : null;
     rooms[roomId] = {
       mode: mode,
@@ -123,21 +124,19 @@ io.on('connection', (socket) => {
         [socket.id]: { score: 0, board: null, ready: false }
       }
     };
-    try {
-      upsertRoom(roomId, rooms[roomId].mode, 0, null, sharedShapes);
-    } catch (e) {
-      console.error('Error saving room on create:', e);
-    }
+
     socket.join(roomId);
     socket.emit('room_created', { roomId, mode: rooms[roomId].mode, creatorName: rooms[roomId].creatorName });
     console.log(`Room created: ${roomId} (Mode: ${rooms[roomId].mode}) by ${socket.id}`);
 
     // Auto delete room if no one else joins within 100s
+    const createdRoom = rooms[roomId];
     setTimeout(() => {
       const room = rooms[roomId];
-      if (room && !room.started && Object.keys(room.players).length <= 1) {
+      if (room === createdRoom && !room.started && Object.keys(room.players).length <= 1) {
+        io.to(roomId).emit('error', 'Phòng chờ đã hết hạn.');
+        io.in(roomId).socketsLeave(roomId);
         delete rooms[roomId];
-        deleteRoom(roomId);
         console.log(`Room ${roomId} automatically deleted after 100s of inactivity`);
       }
     }, 100000); // 100s timeout
@@ -146,28 +145,13 @@ io.on('connection', (socket) => {
   socket.on('join_room', (roomId) => {
     if (typeof roomId !== 'string' || !/^[A-Z0-9]{4}$/i.test(roomId)) return;
     roomId = roomId.toUpperCase();
-    if (!rooms[roomId]) {
-      // Try to load from database
-      const dbRoom = getRoom(roomId);
-      if (dbRoom) {
-        rooms[roomId] = {
-          mode: dbRoom.mode,
-          sharedScore: dbRoom.sharedScore || 0,
-          sharedBoard: dbRoom.sharedBoard || createEmptyBoard(),
-          revision: randomUUID(),
-          sharedShapes: dbRoom.sharedShapes,
-          players: {}
-        };
-        console.log(`Revived room ${roomId} from database.`);
-      } else {
-        socket.emit('error', 'Không tìm thấy phòng!');
-        return;
-      }
-    }
+    if (!rooms[roomId]) return socket.emit('error', 'Không tìm thấy phòng hoặc phiên đã hết hạn.');
+    if (Object.entries(rooms).some(([id,r]) => id !== roomId && r.players[socket.id])) return socket.emit('error', 'Hãy rời phòng hiện tại trước.');
 
     if (rooms[roomId].players[socket.id]) return;
     const playersInRoom = Object.keys(rooms[roomId].players);
-    // Versus limited to 2, Co-op unlimited
+    if (rooms[roomId].mode === 'coop' && playersInRoom.length >= MAX_COOP_PLAYERS) return socket.emit('error', 'Phòng đã đầy!');
+    // Versus limited to 2, Co-op limited to 8.
     if (rooms[roomId].mode === 'versus' && playersInRoom.length >= 2) {
       socket.emit('error', 'Phòng đã đầy!');
       return;
@@ -216,9 +200,9 @@ io.on('connection', (socket) => {
     if (!room || room.mode !== 'coop' || room.restarting) return reply({ ok: false });
     const next = applyCoopMove(room, data);
     if (!next) { socket.emit('coop_init_state', snapshot(roomId, room)); return reply({ ok: false }); }
-    try { upsertRoom(roomId, room.mode, next.sharedScore, next.sharedBoard, next.sharedShapes); }
-    catch (err) { console.error('Co-op persistence failed:', err); return reply({ ok: false }); }
+
     Object.assign(room, next, { revision: randomUUID() });
+    for (const id of Object.keys(room.players)) { const uid = io.sockets.sockets.get(id)?.data.uid; if (uid) updateHighScore(uid, 'coop', room.sharedScore); }
     io.to(roomId).emit('coop_board_update', snapshot(roomId, room));
     reply({ ok: true });
   });
@@ -242,8 +226,7 @@ io.on('connection', (socket) => {
     setTimeout(() => {
       if (rooms[roomId] !== room) return;
       const next = { sharedBoard: createEmptyBoard(), sharedScore: 0, sharedShapes: getRandomShapes(3), revision: randomUUID() };
-      try { upsertRoom(roomId, room.mode, 0, next.sharedBoard, next.sharedShapes); Object.assign(room, next); }
-      catch (err) { console.error('Restart persistence failed:', err); }
+      Object.assign(room, next);
       room.restarting = false;
       io.to(roomId).emit('coop_init_state', snapshot(roomId, room));
     }, 3000);
@@ -253,7 +236,7 @@ io.on('connection', (socket) => {
     if (room?.mode !== 'versus' || room.restarting) return;
     room.restarting = true;
     io.to(roomId).emit('versus_restarting_soon');
-    setTimeout(() => { if (rooms[roomId] === room) { room.restarting = false; io.to(roomId).emit('versus_restart_now'); } }, 3000);
+    setTimeout(() => { if (rooms[roomId] === room) { room.restarting = false; room.versusFinished = false; io.to(roomId).emit('versus_restart_now'); } }, 3000);
   });
   const leave = roomId => {
     const room = member(roomId);
@@ -265,20 +248,18 @@ io.on('connection', (socket) => {
   };
   socket.on('leave_room', leave);
 
-  socket.on('game_over', (roomId) => {
-    if (member(roomId)) socket.to(roomId).emit('opponent_game_over', socket.id);
-  });
-
-  socket.on('log_game_over', ({ uid, mode, score }) => {
-    try {
-      if (uid) {
-        logGameOver(uid, mode, score);
-      }
-    } catch (e) {
-      console.error('Error in log_game_over:', e);
+  socket.on('game_over', roomId => {
+    const room = member(roomId);
+    if (room?.mode !== 'versus' || room.versusFinished || Object.keys(room.players).length !== 2) return;
+    room.versusFinished = true;
+    for (const id of Object.keys(room.players)) {
+      if (id !== socket.id) { const uid = io.sockets.sockets.get(id)?.data.uid; if (uid) addVersusWin(uid); }
     }
+    socket.to(roomId).emit('opponent_game_over', socket.id);
   });
-
+  // No match history is recorded.
+  socket.on('log_game_over', () => {});
+  
   socket.on('disconnect', () => {
     setTimeout(() => {
       if (io.sockets.sockets.has(socket.id)) return;
@@ -288,9 +269,6 @@ io.on('connection', (socket) => {
 });
 
 const PORT = process.env.PORT || 3001;
-
-// Cleanup old rooms
-deleteOldRooms(30);
 
 httpServer.listen(PORT, () => {
   console.log(`Server is running on port ${PORT}`);
