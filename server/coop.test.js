@@ -9,3 +9,12 @@ test('valid move computes board and score on server',()=>{const r=room();const n
 test('stale concurrent action and duplicate are rejected',()=>{const r=room();Object.assign(r,applyCoopMove(r,move()),{revision:'r2'});assert.equal(applyCoopMove(r,move({row:1})),null);});
 test('invalid matrix, slot and occupied cell rejected',()=>{const r=room();r.sharedBoard[0][0]=1;assert.equal(applyCoopMove(r,move()),null);assert.equal(applyCoopMove(r,move({row:1,matrix:[[1,1]]})),null);assert.equal(applyCoopMove(r,move({shapeIndex:9})),null);});
 test('line clear and refill are atomic',()=>{const r=room();r.sharedShapes=[dot];r.sharedBoard[0].fill(1);r.sharedBoard[0][0]=0;const n=applyCoopMove(r,move(),()=>[dot,dot,dot]);assert.equal(n.sharedScore,110);assert.deepEqual(n.sharedBoard[0],Array(8).fill(0));assert.equal(n.sharedShapes.length,3);});
+
+test('malformed and oversized matrices are rejected without mutation', () => {
+  const r = room();
+  const before = JSON.stringify(r);
+  for (const matrix of [[], [[]], [null], [[true]], [['1']], [[1], [1,0]], [Array(9).fill(1)], Array.from({length:9},()=>[1])]) {
+    assert.equal(applyCoopMove(r, move({matrix})), null);
+  }
+  assert.equal(JSON.stringify(r), before);
+});
