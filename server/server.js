@@ -198,7 +198,8 @@ io.on('connection', (socket) => {
   // Opt-in protocol until all clients migrate; both players must opt in.
   socket.on('versus_authoritative_ready', (roomId) => {
     const room = member(roomId);
-    if (room?.mode !== 'versus' || !room.started || room.restarting || room.versusFinished || room.authoritative) return;
+    if (room?.mode !== 'versus' || !room.started || room.restarting || room.versusFinished) return;
+    if (room.authoritative) { socket.emit('versus_state', room.players[socket.id].state); return; }
     room.players[socket.id].authoritativeReady = true;
     const ids = Object.keys(room.players);
     if (ids.length !== 2 || !ids.every(id => room.players[id].authoritativeReady)) return;
