@@ -115,6 +115,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('create_room', (data) => {
+    if (!socket.data.uid) return socket.emit('error', 'Hãy đăng nhập tên người chơi trước.');
     const mode = data?.mode || data || 'versus';
     if (!['coop','versus'].includes(mode)) return socket.emit('error', 'Chế độ không hợp lệ');
     if (Object.values(rooms).some(r => r.players[socket.id])) return socket.emit('error', 'Hãy rời phòng hiện tại trước.');
@@ -159,6 +160,8 @@ io.on('connection', (socket) => {
     if (Object.entries(rooms).some(([id,r]) => id !== roomId && r.players[socket.id])) return socket.emit('error', 'Hãy rời phòng hiện tại trước.');
 
     if (rooms[roomId].players[socket.id]) return;
+    if (!socket.data.uid) return socket.emit('error', 'Hãy đăng nhập tên người chơi trước.');
+    if (Object.values(rooms[roomId].players).some(p => p.uid === socket.data.uid)) return socket.emit('error', 'Người chơi đã có trong phòng.');
     const playersInRoom = Object.keys(rooms[roomId].players);
     if (rooms[roomId].mode === 'coop' && playersInRoom.length >= MAX_COOP_PLAYERS) return socket.emit('error', 'Phòng đã đầy!');
     // Versus limited to 2, Co-op limited to 8.
@@ -197,7 +200,7 @@ io.on('connection', (socket) => {
     const { roomId, score, board } = data || {};
     if (!Number.isSafeInteger(score) || score < 0 || !Array.isArray(board) || board.length !== 8 || board.some(row => !Array.isArray(row) || row.length !== 8 || row.some(cell => !Number.isInteger(cell) || cell < 0 || cell > 18))) return;
     if (rooms[roomId]?.mode === 'versus' && rooms[roomId].players[socket.id]) {
-      rooms[roomId].players[socket.id] = { score, board };
+      Object.assign(rooms[roomId].players[socket.id], { score, board });
       // Broadcast to opponent
       socket.to(roomId).emit('opponent_update', { score, board });
     }
@@ -208,7 +211,7 @@ io.on('connection', (socket) => {
     const roomId = data?.roomId;
     const room = member(roomId);
     const reply = typeof ack === 'function' ? ack : () => {};
-    if (!room || room.mode !== 'coop' || room.restarting) return reply({ ok: false });
+    if (!room || room.mode !== 'coop' || room.restarting || !room.started || Object.keys(room.players).length < 2) return reply({ ok: false });
     const next = applyCoopMove(room, data);
     if (!next) { socket.emit('coop_init_state', snapshot(roomId, room)); return reply({ ok: false }); }
 
