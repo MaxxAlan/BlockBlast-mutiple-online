@@ -167,15 +167,20 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
     }
   }, [score]);
 
-  // ── Sync to server (Versus) ──────────────────────────────
-  useEffect(() => {
-    if (isVersus && roomId && socket.connected) socket.emit('update_state', { roomId, score, board });
-  }, [board, score, isVersus, roomId]);
 
   // ── Socket listeners ─────────────────────────────────────
   useEffect(() => {
     if (!isMultiplayer) return;
     if (isVersus) {
+      socket.on('versus_state', data => {
+        if (!data?.revision || !data.board || !data.shapes) return;
+        revisionRef.current = data.revision;
+        pendingRef.current = false;
+        boardRef.current = data.board;
+        shapesRef.current = data.shapes;
+        setBoard(data.board); setShapes(data.shapes); setScore(data.score); setCombo(data.combo ?? 0);
+        setGameOver(data.gameOver); setSyncReady(true);
+      });
       socket.on('opponent_update', (data) => setOpponent({ board: data.board, score: data.score }));
       socket.on('opponent_game_over', () => setOpponentGameOver(true));
       socket.on('versus_restarting_soon', () => setVersusRestarting(true));
@@ -187,6 +192,8 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
         setShapes(getRandomShapes(3));
         setGameOver(false);
         setOpponentGameOver(false);
+        setSyncReady(false);
+        revisionRef.current = null;
         setVersusRestarting(false);
         setOpponent({ board: createEmptyBoard(), score: 0 });
       });
@@ -225,6 +232,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
       setOnline(true);
       setOpponentLeft(false);
       if (isCoop) { setSyncReady(false); socket.emit('coop_request_init', roomId); }
+      if (isVersus) { setSyncReady(false); socket.emit('versus_authoritative_ready', roomId); }
     };
     const disconnected = () => { setOnline(false); setSyncReady(false); pendingRef.current = false; setRemoteDrag(null); };
     socket.on('connect', requestSync);
@@ -232,6 +240,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
     if (socket.connected) requestSync();
     socket.on('opponent_left', () => { setOpponentLeft(true); });
     return () => {
+      socket.off('versus_state');
       socket.off('opponent_update');
       socket.off('opponent_game_over');
       socket.off('versus_restarting_soon');
@@ -411,7 +420,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
   const handleDragStart = useCallback((e, shape, index) => {
     if (gameOver || dragRef.current.active || animationRef.current || pendingRef.current || e.isPrimary === false || e.button !== 0) return;
     if (isMultiplayer && (!socket.connected || versusRestarting)) return;
-    if (isCoop && (!syncReady || coopRestarting)) return;
+    if (isMultiplayer && (!syncReady || coopRestarting || versusRestarting)) return;
 
     // Prevent text selection and default browser drag if cancelable
     if (e.cancelable) e.preventDefault();
@@ -440,6 +449,16 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
   // ── Commit shape drop (with clear animation) ─────────────
   const commitShapeDrop = useCallback((shapeMatrix, shapeIndex, startRow, startCol) => {
     if (!shapesRef.current[shapeIndex] || !canPlaceShape(boardRef.current, shapeMatrix, startRow, startCol)) return;
+    if (isVersus) {
+      if (!socket.connected || pendingRef.current || !revisionRef.current) return;
+      pendingRef.current = true;
+      socket.timeout(4000).emit('versus_place_block', {roomId, revision:revisionRef.current, shapeIndex, matrix:shapeMatrix, row:startRow, col:startCol}, (err,result) => {
+        pendingRef.current = false;
+        if (!err && result?.ok) playPlaceSound();
+        else if (socket.connected) socket.emit('versus_authoritative_ready', roomId);
+      });
+      return;
+    }
     if (isCoop) {
       if (!socket.connected || pendingRef.current || !revisionRef.current) return;
       pendingRef.current = true;
@@ -706,7 +725,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
           <div className="game-status-banner game-status-banner--opponent">Đồng đội / Đối thủ đã thoát!</div>
         )}
 
-        {isMultiplayer && (!online || (isCoop && !syncReady)) && <div role="status" className="game-status-banner">Đang đồng bộ lại kết nối…</div>}
+        {isMultiplayer && (!online || !syncReady) && <div role="status" className="game-status-banner">Đang đồng bộ lại kết nối…</div>}
         <div className="board-and-shapes">
           <Board
             board={board}
