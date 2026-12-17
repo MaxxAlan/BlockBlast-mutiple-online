@@ -116,7 +116,7 @@ io.on('connection', (socket) => {
     rooms[roomId] = {
       mode: mode,
       creatorName: creatorName,
-      sharedScore: 0,
+      sharedScore: 0, sharedCombo: 0,
       sharedBoard: createEmptyBoard(),
       revision: randomUUID(),
       sharedShapes: sharedShapes,
@@ -225,7 +225,7 @@ io.on('connection', (socket) => {
     io.to(roomId).emit('coop_restarting_soon');
     setTimeout(() => {
       if (rooms[roomId] !== room) return;
-      const next = { sharedBoard: createEmptyBoard(), sharedScore: 0, sharedShapes: getRandomShapes(3), revision: randomUUID() };
+      const next = { sharedBoard: createEmptyBoard(), sharedScore: 0, sharedCombo: 0, sharedShapes: getRandomShapes(3), revision: randomUUID() };
       Object.assign(room, next);
       room.restarting = false;
       io.to(roomId).emit('coop_init_state', snapshot(roomId, room));
