@@ -195,6 +195,8 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
         shapesRef.current = data.shapes;
         setBoard(data.board);
         setScore(data.score ?? 0);
+        setCoopCombo(data.combo ?? 0);
+        setMaxScore(data.teamHighScore ?? 0);
         setShapes(data.shapes);
         setGameOver(checkGameOver(data.board, data.shapes));
         setCoopRestarting(false);
@@ -202,6 +204,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
         clearTimeout(remoteExpiry.current);
         setRemoteDrag(null);
       };
+      socket.on('team_high_score_sync', data => { if (data?.roomId === roomId) setMaxScore(data.teamHighScore ?? 0); });
       socket.on('coop_init_state', applySnapshot);
       socket.on('coop_board_update', applySnapshot);
       socket.on('coop_drag_stream', data => {
@@ -230,6 +233,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
       socket.off('opponent_game_over');
       socket.off('versus_restarting_soon');
       socket.off('versus_restart_now');
+      socket.off('team_high_score_sync');
       socket.off('coop_init_state');
       socket.off('coop_board_update');
       socket.off('coop_shapes_update');
@@ -272,7 +276,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
         .then(r => { if (!r.ok) throw new Error('Score API unavailable'); return r.json(); })
         .then(data => {
           if (mode === 'solo') setMaxScore(prev => Math.max(prev, data.solo_high_score || 0));
-          if (mode === 'coop') setMaxScore(prev => Math.max(prev, data.coop_high_score || 0));
+          
         })
         .catch(console.error);
     }
@@ -583,7 +587,8 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
 
   // Track max high score locally for display
   const [maxScore, setMaxScore] = useState(0);
-  useEffect(() => { if (score > maxScore) setMaxScore(score); }, [score, maxScore]);
+  const [coopCombo, setCoopCombo] = useState(0);
+  useEffect(() => { if (!isCoop && score > maxScore) setMaxScore(score); }, [score, maxScore, isCoop]);
 
   return (
     <div style={{width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center'}}>
@@ -596,6 +601,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
            </div>
          </div>
          <div className="center-huge-score">{score}</div>
+         {isCoop && coopCombo > 1 && <div aria-live="polite">Combo ×{coopCombo}</div>}
       </div>
 
     <div className={`game-area ${isMobile ? 'game-area--mobile' : ''}`}>
