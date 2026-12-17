@@ -153,7 +153,7 @@ io.on('connection', (socket) => {
     const playersInRoom = Object.keys(rooms[roomId].players);
     if (rooms[roomId].mode === 'coop' && playersInRoom.length >= MAX_COOP_PLAYERS) return socket.emit('error', 'Phòng đã đầy!');
     // Versus limited to 2, Co-op limited to 8.
-    if (rooms[roomId].mode === 'versus' && playersInRoom.length >= 2) {
+    if (rooms[roomId].mode === 'versus' && (playersInRoom.length >= 2 || rooms[roomId].started)) {
       socket.emit('error', 'Phòng đã đầy!');
       return;
     }
@@ -187,8 +187,19 @@ io.on('connection', (socket) => {
   // Both clients must be ready before the authoritative match starts.
   socket.on('versus_authoritative_ready', (roomId) => {
     const room = member(roomId);
-    if (room?.mode !== 'versus' || !room.started || room.restarting || room.versusFinished) return;
-    if (room.authoritative) { socket.emit('versus_state', room.players[socket.id].state); return; }
+    if (room?.mode !== 'versus' || !room.started || room.restarting) return;
+    if (room.authoritative) {
+      const player = room.players[socket.id];
+      if (!player.state) return;
+      socket.emit('versus_state', player.state);
+      const opponent = Object.entries(room.players).find(([id]) => id !== socket.id)?.[1]?.state;
+      if (opponent) {
+        socket.emit('opponent_update', {board:opponent.board,score:opponent.score});
+        if (opponent.gameOver) socket.emit('opponent_game_over');
+      }
+      return;
+    }
+    if (room.versusFinished) return;
     room.players[socket.id].authoritativeReady = true;
     const ids = Object.keys(room.players);
     if (ids.length !== 2 || !ids.every(id => room.players[id].authoritativeReady)) return;
