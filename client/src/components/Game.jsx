@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Board from './Board';
+import { moveScore } from '../utils/scoring.js';
 import { memory } from '../utils/memory';
 import Shapes from './Shapes';
 import { socket, URL } from '../socket';
@@ -251,13 +252,11 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
       if (!move) { setOpponentGameOver(true); return; }
       const shapeColor = opponentShapes[move.shapeIndex]?.colorId || 1;
       let newBoard = placeShape(opponent.board, move.matrix, shapeColor, move.row, move.col);
-      let shp = 0;
-      move.matrix.forEach(r => r.forEach(c => { if (c === 1) shp += 10; }));
       const { newBoard: cleared, linesCleared } = checkAndClearLines(newBoard);
-      const newScore = opponent.score + shp + linesCleared * 100;
+      const newScore = opponent.score + moveScore(move.matrix, linesCleared);
       const ns = [...opponentShapes]; ns.splice(move.shapeIndex, 1);
       const upcoming = ns.length === 0 ? getRandomShapes(3) : ns;
-      setOpponent({ board: newBoard, score: newScore });
+      setOpponent({ board: cleared, score: newScore });
       setOpponentShapes(upcoming);
       if (checkGameOver(cleared, upcoming)) setOpponentGameOver(true);
     }, 2000);
@@ -448,8 +447,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
     const colorId = shapesRef.current[shapeIndex]?.colorId || 1;
     let placed = placeShape(currentBoard, shapeMatrix, colorId, startRow, startCol);
 
-    let shapeScore = 0;
-    shapeMatrix.forEach(r => r.forEach(c => { if (c === 1) shapeScore += 10; }));
+
 
     // Find which rows/cols will be cleared BEFORE clearing
     const rowsToClear = [];
@@ -494,7 +492,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
           const { newBoard: cleared } = checkAndClearLines(placed);
           setBoard(cleared);
           
-          const newScoreValue = score + shapeScore + (linesCleared * 100);
+          const newScoreValue = score + moveScore(shapeMatrix, linesCleared);
           setScore(newScoreValue);
           
           setShapes(prev => {
@@ -533,7 +531,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
       // No lines to clear — instant update
       setBoard(placed);
       
-      const newScoreValue = score + shapeScore;
+      const newScoreValue = score + moveScore(shapeMatrix);
       setScore(newScoreValue);
       
       setShapes(prev => {
