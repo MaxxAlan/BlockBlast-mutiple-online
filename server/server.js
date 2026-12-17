@@ -1,7 +1,6 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { createVersusState, applyVersusMove } from './versusMove.js';
-import { validVersusState } from './versus.js';
 import { applyCoopMove, snapshot } from './coop.js';
 import { createEmptyBoard } from '../client/src/utils/gameLogic.js';
 import { createServer } from 'http';
@@ -184,18 +183,8 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('update_state', (data) => {
-    const { roomId, score, board } = data || {};
-    const room = member(roomId);
-    if (room?.mode === 'versus' && !room.authoritative && !room.restarting && !room.versusFinished && validVersusState(room.players[socket.id], score, board)) {
-      Object.assign(room.players[socket.id], { score, board });
-      // Broadcast to opponent
-      socket.to(roomId).emit('opponent_update', { score, board });
-    }
-  });
-
   const member = roomId => typeof roomId === 'string' && rooms[roomId]?.players[socket.id] ? rooms[roomId] : null;
-  // Opt-in protocol until all clients migrate; both players must opt in.
+  // Both clients must be ready before the authoritative match starts.
   socket.on('versus_authoritative_ready', (roomId) => {
     const room = member(roomId);
     if (room?.mode !== 'versus' || !room.started || room.restarting || room.versusFinished) return;
@@ -212,10 +201,10 @@ io.on('connection', (socket) => {
   socket.on('versus_place_block', (data, ack) => {
     const room = member(data?.roomId);
     const reply = typeof ack === 'function' ? ack : () => {};
-    if (room?.mode !== 'versus' || !room.authoritative || room.restarting || room.versusFinished) return reply({ok:false});
+    if (room?.mode !== 'versus' || !room.authoritative || Object.keys(room.players).length !== 2 || room.restarting || room.versusFinished) return reply({ok:false});
     const player = room.players[socket.id];
     const next = applyVersusMove(player.state, data);
-    if (!next) return reply({ok:false,state:player.state});
+    if (!next) { socket.emit('versus_state', player.state); return reply({ok:false}); }
     player.state = next;
     socket.emit('versus_state', next);
     socket.to(data.roomId).emit('opponent_update', {board:next.board,score:next.score});
@@ -268,7 +257,7 @@ io.on('connection', (socket) => {
   });
   socket.on('versus_request_restart', roomId => {
     const room = member(roomId);
-    if (room?.mode !== 'versus' || room.restarting) return;
+    if (room?.mode !== 'versus' || !room.authoritative || Object.keys(room.players).length !== 2 || room.restarting || !room.versusFinished) return;
     room.restarting = true;
     io.to(roomId).emit('versus_restarting_soon');
     setTimeout(() => { if (rooms[roomId] === room) { room.restarting = false; room.versusFinished = false; for (const player of Object.values(room.players)) Object.assign(player, { score: 0, board: null }); io.to(roomId).emit('versus_restart_now'); if (room.authoritative) for (const [id, player] of Object.entries(room.players)) { player.state = createVersusState(); io.to(id).emit('versus_state', player.state); } } }, 3000);
@@ -283,15 +272,6 @@ io.on('connection', (socket) => {
   };
   socket.on('leave_room', leave);
 
-  socket.on('game_over', roomId => {
-    const room = member(roomId);
-    if (room?.mode !== 'versus' || room.authoritative || room.restarting || room.versusFinished || Object.keys(room.players).length !== 2) return;
-    room.versusFinished = true;
-    for (const id of Object.keys(room.players)) {
-      if (id !== socket.id) { const uid = io.sockets.sockets.get(id)?.data.uid; if (uid) addVersusWin(uid); }
-    }
-    socket.to(roomId).emit('opponent_game_over', socket.id);
-  });
   // No match history is recorded.
   socket.on('log_game_over', () => {});
   
