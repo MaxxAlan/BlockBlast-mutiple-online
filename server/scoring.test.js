@@ -8,8 +8,8 @@ test('shared scoring counts occupied cells and cleared lines', () => {
 });
 
 test('combo thresholds, rounding and reset', () => {
-  for (const [streak, multiplier] of [[1,1],[9,1],[10,1.1],[19,1.1],[20,1.15],[30,1.18],[40,1.19],[50,1.195],[51,1.195]]) {
-    assert.deepEqual(comboMove([[1]], 1, streak - 1), { streak, multiplier, points: Math.round(110 * multiplier) });
+  for (const [streak, multiplier, points] of [[1,1,110],[9,1,110],[10,1.1,121],[19,1.1,121],[20,1.15,127],[30,1.18,130],[40,1.19,131],[50,1.195,131],[51,1.195,131]]) {
+    assert.deepEqual(comboMove([[1]], 1, streak - 1), { streak, multiplier, points });
   }
   assert.deepEqual(comboMove([[1]], 0, 50), { streak: 0, multiplier: 1, points: 10 });
   assert.equal(comboMove([[1]], 2, 9).streak, 10);
