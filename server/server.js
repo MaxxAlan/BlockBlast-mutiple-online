@@ -1,5 +1,6 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
+import { validVersusState } from './versus.js';
 import { applyCoopMove, snapshot } from './coop.js';
 import { createEmptyBoard } from '../client/src/utils/gameLogic.js';
 import { createServer } from 'http';
@@ -184,9 +185,9 @@ io.on('connection', (socket) => {
 
   socket.on('update_state', (data) => {
     const { roomId, score, board } = data || {};
-    if (!Number.isSafeInteger(score) || score < 0 || !Array.isArray(board) || board.length !== 8 || board.some(row => !Array.isArray(row) || row.length !== 8 || row.some(cell => !Number.isInteger(cell) || cell < 0 || cell > 18))) return;
-    if (rooms[roomId]?.mode === 'versus' && rooms[roomId].players[socket.id]) {
-      rooms[roomId].players[socket.id] = { score, board };
+    const room = member(roomId);
+    if (room?.mode === 'versus' && !room.restarting && !room.versusFinished && validVersusState(room.players[socket.id], score, board)) {
+      Object.assign(room.players[socket.id], { score, board });
       // Broadcast to opponent
       socket.to(roomId).emit('opponent_update', { score, board });
     }
@@ -236,7 +237,7 @@ io.on('connection', (socket) => {
     if (room?.mode !== 'versus' || room.restarting) return;
     room.restarting = true;
     io.to(roomId).emit('versus_restarting_soon');
-    setTimeout(() => { if (rooms[roomId] === room) { room.restarting = false; room.versusFinished = false; io.to(roomId).emit('versus_restart_now'); } }, 3000);
+    setTimeout(() => { if (rooms[roomId] === room) { room.restarting = false; room.versusFinished = false; for (const player of Object.values(room.players)) Object.assign(player, { score: 0, board: null }); io.to(roomId).emit('versus_restart_now'); } }, 3000);
   });
   const leave = roomId => {
     const room = member(roomId);
