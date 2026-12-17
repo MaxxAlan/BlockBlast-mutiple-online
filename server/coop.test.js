@@ -18,3 +18,16 @@ test('malformed and oversized matrices are rejected without mutation', () => {
   }
   assert.equal(JSON.stringify(r), before);
 });
+
+test('co-op combo is authoritative and resets on a miss', () => {
+  const r = room();
+  r.sharedCombo = 9;
+  r.sharedBoard[0].fill(1); r.sharedBoard[0][0] = 0;
+  const n = applyCoopMove(r, move({combo: 999}));
+  assert.equal(n.sharedCombo, 10);
+  assert.equal(n.sharedScore, 121);
+  Object.assign(r, n, {revision:'r2'});
+  const miss = applyCoopMove(r, move({revision:'r2', row:1}));
+  assert.equal(miss.sharedCombo, 0);
+  assert.equal(miss.sharedScore, 131);
+});
