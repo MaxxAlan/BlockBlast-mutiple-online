@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Board from './Board';
-import { moveScore } from '../utils/scoring.js';
+import { moveScore, comboMove } from '../utils/scoring.js';
 import { memory } from '../utils/memory';
 import Shapes from './Shapes';
 import { socket, URL } from '../socket';
@@ -59,6 +59,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
     }
     return 0;
   });
+  const [combo, setCombo] = useState(() => mode === 'solo' ? Number(memory.getItem('block_blast_solo_combo')) || 0 : 0);
   const [gameOver, setGameOver] = useState(false);
   const [coopRestarting, setCoopRestarting] = useState(false);
   const [versusRestarting, setVersusRestarting] = useState(false);
@@ -145,13 +146,15 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
         memory.setItem('block_blast_solo_board', JSON.stringify(board));
         memory.setItem('block_blast_solo_shapes', JSON.stringify(shapes));
         memory.setItem('block_blast_solo_score', score.toString());
+        memory.setItem('block_blast_solo_combo', String(combo));
       } else if (gameOver) {
         memory.removeItem('block_blast_solo_board');
         memory.removeItem('block_blast_solo_shapes');
         memory.removeItem('block_blast_solo_score');
+        memory.removeItem('block_blast_solo_combo');
       }
     }
-  }, [board, shapes, score, mode, gameOver]);
+  }, [board, shapes, score, combo, mode, gameOver]);
 
   // ── Score pop animation ──────────────────────────────────
   const prevScore = useRef(score);
@@ -180,6 +183,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
         animationRef.current = false;
         setBoard(createEmptyBoard());
         setScore(0);
+        setCombo(0);
         setShapes(getRandomShapes(3));
         setGameOver(false);
         setOpponentGameOver(false);
@@ -196,6 +200,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
         shapesRef.current = data.shapes;
         setBoard(data.board);
         setScore(data.score ?? 0);
+        setCombo(data.combo ?? 0);
         setShapes(data.shapes);
         setGameOver(checkGameOver(data.board, data.shapes));
         setCoopRestarting(false);
@@ -253,10 +258,11 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
       const shapeColor = opponentShapes[move.shapeIndex]?.colorId || 1;
       let newBoard = placeShape(opponent.board, move.matrix, shapeColor, move.row, move.col);
       const { newBoard: cleared, linesCleared } = checkAndClearLines(newBoard);
-      const newScore = opponent.score + moveScore(move.matrix, linesCleared);
+      const aiCombo = comboMove(move.matrix, linesCleared, opponent.combo ?? 0);
+      const newScore = opponent.score + aiCombo.points;
       const ns = [...opponentShapes]; ns.splice(move.shapeIndex, 1);
       const upcoming = ns.length === 0 ? getRandomShapes(3) : ns;
-      setOpponent({ board: cleared, score: newScore });
+      setOpponent({ board: cleared, score: newScore, combo: aiCombo.streak });
       setOpponentShapes(upcoming);
       if (checkGameOver(cleared, upcoming)) setOpponentGameOver(true);
     }, 2000);
@@ -301,6 +307,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
   const handleSoloRestart = () => {
     setBoard(createEmptyBoard());
     setScore(0);
+        setCombo(0);
     setShapes(getRandomShapes(3));
     setGameOver(false);
     if (isPvE) {
@@ -310,6 +317,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
     }
     if (mode === 'solo') {
       memory.removeItem('block_blast_solo_score');
+        memory.removeItem('block_blast_solo_combo');
       memory.removeItem('block_blast_solo_board');
       memory.removeItem('block_blast_solo_shapes');
     }
@@ -492,7 +500,9 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
           const { newBoard: cleared } = checkAndClearLines(placed);
           setBoard(cleared);
           
-          const newScoreValue = score + moveScore(shapeMatrix, linesCleared);
+          const nextCombo = comboMove(shapeMatrix, linesCleared, combo);
+          const newScoreValue = score + (isTraining ? moveScore(shapeMatrix, linesCleared) : nextCombo.points);
+          setCombo(isTraining ? 0 : nextCombo.streak);
           setScore(newScoreValue);
           
           setShapes(prev => {
@@ -532,6 +542,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
       setBoard(placed);
       
       const newScoreValue = score + moveScore(shapeMatrix);
+      setCombo(0);
       setScore(newScoreValue);
       
       setShapes(prev => {
@@ -565,7 +576,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
         return upcoming || [];
       });
     }
-  }, [isCoop, isVersus, roomId, score, isTraining, trainingScript, trainingStepIdx, uid, mode]);
+  }, [isCoop, isVersus, roomId, score, combo, isTraining, trainingScript, trainingStepIdx, uid, mode]);
   // Keep ref in sync so the mount-time useEffect closure can call latest version
   commitDropRef.current = commitShapeDrop;
 
@@ -594,6 +605,7 @@ export default function Game({ roomId, mode, isMobile = false, uid, roomCreator 
            </div>
          </div>
          <div className="center-huge-score">{score}</div>
+         {!isTraining && combo > 0 && <div role="status" aria-live="polite" style={{textAlign: "center"}}>Combo ×{combo}</div>}
       </div>
 
     <div className={`game-area ${isMobile ? 'game-area--mobile' : ''}`}>
