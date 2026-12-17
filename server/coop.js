@@ -21,4 +21,4 @@ export function applyCoopMove(room, action, refill = getRandomShapes) {
   const remaining = room.sharedShapes.filter((_, i) => i !== action.shapeIndex);
   return { sharedBoard: newBoard, sharedScore: score, sharedCombo, sharedShapes: remaining.length ? remaining : refill(3, score) };
 }
-export function snapshot(roomId, room) { return { roomId, board: room.sharedBoard, score: room.sharedScore, combo: room.sharedCombo ?? 0, shapes: room.sharedShapes, revision: room.revision }; }
+export function snapshot(roomId, room) { return { roomId, board: room.sharedBoard, score: room.sharedScore, combo: room.sharedCombo ?? 0, teamHighScore: room.teamHighScore ?? 0, shapes: room.sharedShapes, revision: room.revision }; }
