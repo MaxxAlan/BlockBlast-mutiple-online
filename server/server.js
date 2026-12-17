@@ -5,7 +5,7 @@ import { createEmptyBoard } from '../client/src/utils/gameLogic.js';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import cors from 'cors';
-import { getUser, upsertUser, updateHighScore, addVersusWin, getLeaderboards, sweep } from './db.js';
+import { getUser, upsertUser, updateHighScore, addVersusWin, getLeaderboards, sweep, getTeamRecord, updateTeamRecord } from './db.js';
 
 const app = express();
 const origins = (process.env.CLIENT_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
@@ -73,6 +73,16 @@ const getRandomShapes = (count = 3) => {
 };
 
 const rooms = Object.create(null); // Ephemeral rooms; only one backend instance.
+function syncTeam(roomId, room) {
+  const ids = Object.keys(room.players).map(id => room.players[id].uid);
+  const key = ids.length >= 2 && ids.every(Boolean) && new Set(ids).size === ids.length ? JSON.stringify([...ids].sort()) : null;
+  if (room.teamKey !== key) {
+    room.teamKey = key;
+    room.teamEligible = room.sharedScore === 0;
+  }
+  room.teamHighScore = key ? getTeamRecord(JSON.parse(key)) : 0;
+  io.to(roomId).emit('team_high_score_sync', { roomId, teamHighScore: room.teamHighScore });
+}
 const MAX_ROOMS = 128;
 const MAX_COOP_PLAYERS = 8;
 setInterval(sweep, 60000).unref();
@@ -121,7 +131,7 @@ io.on('connection', (socket) => {
       revision: randomUUID(),
       sharedShapes: sharedShapes,
       players: {
-        [socket.id]: { score: 0, board: null, ready: false }
+        [socket.id]: { score: 0, board: null, ready: false, uid: socket.data.uid }
       }
     };
 
@@ -157,10 +167,11 @@ io.on('connection', (socket) => {
       return;
     }
 
-    rooms[roomId].players[socket.id] = { score: 0, board: null, ready: false };
+    rooms[roomId].players[socket.id] = { score: 0, board: null, ready: false, uid: socket.data.uid };
     socket.join(roomId);
     socket.emit('room_joined', { roomId, mode: rooms[roomId].mode, creatorName: rooms[roomId].creatorName });
 
+    if (rooms[roomId].mode === 'coop') syncTeam(roomId, rooms[roomId]);
     const alreadyStarted = rooms[roomId].started;
     if (Object.keys(rooms[roomId].players).length >= 2) rooms[roomId].started = true;
     // Notify others in room
@@ -203,6 +214,10 @@ io.on('connection', (socket) => {
 
     Object.assign(room, next, { revision: randomUUID() });
     for (const id of Object.keys(room.players)) { const uid = io.sockets.sockets.get(id)?.data.uid; if (uid) updateHighScore(uid, 'coop', room.sharedScore); }
+    if (room.teamKey && room.teamEligible) {
+      room.teamHighScore = updateTeamRecord(JSON.parse(room.teamKey), room.sharedScore);
+      io.to(roomId).emit('team_high_score_sync', { roomId, teamHighScore: room.teamHighScore });
+    }
     io.to(roomId).emit('coop_board_update', snapshot(roomId, room));
     reply({ ok: true });
   });
@@ -228,6 +243,8 @@ io.on('connection', (socket) => {
       const next = { sharedBoard: createEmptyBoard(), sharedScore: 0, sharedCombo: 0, sharedShapes: getRandomShapes(3), revision: randomUUID() };
       Object.assign(room, next);
       room.restarting = false;
+      room.teamEligible = true;
+      syncTeam(roomId, room);
       io.to(roomId).emit('coop_init_state', snapshot(roomId, room));
     }, 3000);
   });
@@ -242,6 +259,7 @@ io.on('connection', (socket) => {
     const room = member(roomId);
     if (!room) return;
     delete room.players[socket.id];
+    if (room.mode === 'coop') syncTeam(roomId, room);
     socket.leave(roomId);
     io.to(roomId).emit('opponent_left', socket.id);
     if (!Object.keys(room.players).length) delete rooms[roomId];
