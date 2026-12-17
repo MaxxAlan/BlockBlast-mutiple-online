@@ -125,23 +125,17 @@ export const checkAndClearLines = (board) => {
 
 export const checkGameOver = (board, currentShapes) => {
   if (currentShapes.length === 0) return false;
-  
   for (const shape of currentShapes) {
-    // Handle both raw matrix arrays and {matrix} objects
-    const matrix = shape?.matrix ?? shape;
-    if (!matrix) continue;
-    let canPlaceThisShape = false;
-    for (let r = 0; r < GRID_SIZE; r++) {
-      for (let c = 0; c < GRID_SIZE; c++) {
-        if (canPlaceShape(board, matrix, r, c)) {
-          canPlaceThisShape = true;
-          break;
+    let matrix = shape?.matrix ?? shape;
+    if (!Array.isArray(matrix) || !matrix.length || !matrix[0]?.length) continue;
+    for (let turn = 0; turn < 4; turn++) {
+      for (let r = 0; r < GRID_SIZE; r++) {
+        for (let c = 0; c < GRID_SIZE; c++) {
+          if (canPlaceShape(board, matrix, r, c)) return false;
         }
       }
-      if (canPlaceThisShape) break;
+      matrix = matrix[0].map((_, c) => matrix.map(row => row[c]).reverse());
     }
-    if (canPlaceThisShape) return false; // Thể loại này vẫn đặt được
   }
-  
-  return true; // Không còn shape nào đặt được
+  return true;
 };
